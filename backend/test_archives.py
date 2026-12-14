@@ -212,3 +212,28 @@ class ArchiveTests(unittest.TestCase):
         data['project']['nodes'][-1]['iconId']='missing'
         self.assertEqual(self.client.post('/api/archives',json=data).status_code,422)
 
+
+
+class ImageFormatTests(unittest.TestCase):
+    def test_mislabelled_images_are_kept_in_their_real_format_and_poster_size_errors_say_why(self):
+        import io as _io
+        from PIL import Image as _Image
+        from fastapi import HTTPException as _HTTPException
+        from backend.archives import validate_image_bytes
+        jpeg = _io.BytesIO(); _Image.new('RGB', (40, 30), 'red').save(jpeg, 'JPEG')
+        self.assertEqual(validate_image_bytes(jpeg.getvalue(), 'image/png', 10**7), ((40, 30), 'image/jpeg'))   # 圖庫 .png 實為 JPG
+        png = _io.BytesIO(); _Image.new('RGB', (100, 50)).save(png, 'PNG')
+        with self.assertRaises(_HTTPException) as caught:
+            validate_image_bytes(png.getvalue(), 'image/png', 10**7, {(1800, 2560)})
+        self.assertIn('100×50', caught.exception.detail); self.assertIn('1800×2560', caught.exception.detail)
+        with self.assertRaises(_HTTPException) as caught:
+            validate_image_bytes(b'not an image', 'image/png', 10**7)
+        self.assertIn('損壞', caught.exception.detail)
+
+
+class PosterSizeTests(unittest.TestCase):
+    def test_capped_export_sizes_stay_within_one_hundred_million_pixels(self):
+        from backend.archives import poster_sizes, MAX_PIXELS
+        sizes = poster_sizes({'page': {'width': 4000, 'height': 5656, 'unit': 'px', 'dpi': 300}})
+        self.assertIn((8409, 11891), sizes)                               # 與 src/sizing.js exportInfo 相同
+        self.assertTrue(all(w * h <= MAX_PIXELS for w, h in sizes))

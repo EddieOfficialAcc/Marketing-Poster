@@ -11,6 +11,10 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from PIL import Image, ImageOps
+try:
+    from .rules import code_key, same_code
+except ImportError:
+    from rules import code_key, same_code
 
 router = APIRouter()
 _lock = threading.Lock()
@@ -180,6 +184,8 @@ def enrich_campaign(result):
             key = 'companion' if number == 2 else f'companion{number}'
             if row.get(f'code{number}'):
                 row[key] = {'code':row[f'code{number}'], 'name':'', 'spec':row.get('spec',''), 'row':row['row']}
+                if row.get(f'productid{number}'):
+                    row[key]['productid'] = row[f'productid{number}']
                 work_rows.append(row[key])
         if any(row.get(f'code{i}') for i in (2,3,4)) and not row.get('name'):
             combine_names.append(row)
@@ -205,7 +211,7 @@ def enrich_campaign(result):
         photos = {}
     by_code = {}
     for item_id, item in items.items():
-        by_code.setdefault(item['code'].casefold(), []).append((item_id, item))
+        by_code.setdefault(code_key(item['code']), []).append((item_id, item))
     for row in work_rows:
         key = row.get('productid')
         code = row.get('code')
@@ -213,8 +219,14 @@ def enrich_campaign(result):
             continue
         row['libraryProducts'] = []
         row['libraryLookup'] = 'code' if code else 'productid'
-        if code:
-            found = by_code.get(code.casefold(), [])
+        if key and code:
+            # 同一貨號可對應多個商品。表上指定 Item_ID 後，兩者必須指向同一筆 POS 資料。
+            item = items.get(key)
+            if not item or not same_code(item['code'], code):
+                result['errors'].append(f"第 {row['row']} 行：Item_ID {key} 與貨號 {code} 未能在 POS 配對，請核對活動表")
+                continue
+        elif code:
+            found = by_code.get(code_key(code), [])
             if len(found) > 1:
                 result['errors'].append(f"第 {row['row']} 行：code {code} 對應多個商品，請核對 POS 資料")
                 continue
@@ -248,6 +260,30 @@ def enrich_campaign(result):
     return result
 
 
+def lookup_product(productid):
+    """更換商品：按 product_id 從 POS 取得商品名稱及貨號，再在伺服器圖片庫找出該商品的圖片。"""
+    key = str(productid or '').strip()
+    if not re.fullmatch(r'\d{1,12}', key):
+        raise HTTPException(422, 'product_id 須為數字')
+    item = lookup_items([key]).get(key)
+    if not item:
+        raise HTTPException(404, f'POS 找不到 product_id {key}')
+    try:
+        photos = photo_index()
+    except HTTPException:
+        photos = {}
+    identifiers = [key, item['code'], *item['barcodes']]
+    found = [{'token': token, 'filename': path.name, 'angle': f'{category} · {relative}', 'imageUrl': f'/api/product-library/photos/{token}'}
+             for token, (category, _, path, relative) in matching_photos(photos, identifiers)][:30]
+    found.sort(key=lambda p: p['angle'])
+    return {'productid': key, 'name': item['name'], 'code': item['code'], 'barcodes': item['barcodes'][:10], 'photos': found}
+
+
+@router.get('/api/product-library/lookup')
+def product_lookup(productid: str = ''):
+    return lookup_product(productid)
+
+
 @router.get('/api/product-library/photos/{token}')
 def photo(token: str):
     entry = photo_index().get(token)
@@ -263,7 +299,7 @@ def photo(token: str):
             if source.width * source.height > 50000000:
                 raise ValueError('pixels')
             picture = ImageOps.exif_transpose(source).convert('RGBA')
-            picture.thumbnail((2000, 2000))
+            picture.thumbnail((2400, 2400), Image.Resampling.LANCZOS)
             output = io.BytesIO()
             picture.save(output, format='PNG', compress_level=1)
         return Response(output.getvalue(), media_type='image/png', headers={'Cache-Control': 'private, max-age=300'})

@@ -1,10 +1,21 @@
 export const defaultSize={width:1800,height:2560,unit:'px',dpi:150};
+// 印刷級上限：每邊 16384 px、總計 1 億像素（例如 A1 或 600 × 900 mm 物料以 300 DPI 輸出）。
+export const MAX_SIDE=16384,MAX_PIXELS=100000000;
 export function sizeInfo(project){
  const s=project.page||defaultSize;
  if(!['px','mm'].includes(s.unit)||![s.width,s.height,s.dpi].every(Number.isFinite)||s.width<=0||s.height<=0||s.dpi<72||s.dpi>600)throw new Error('尺寸或解析度無效（72–600 DPI）');
  const width=Math.round(s.unit==='mm'?s.width*s.dpi/25.4:s.width),height=Math.round(s.unit==='mm'?s.height*s.dpi/25.4:s.height);
- if(width<200||height<200||width>8192||height>8192||width*height>40000000||width/height<.4||width/height>2.5)throw new Error('輸出每邊限 200–8192 px、總計 4000 萬像素，寬高比限 0.4–2.5');
+ if(width<200||height<200||width>MAX_SIDE||height>MAX_SIDE||width*height>MAX_PIXELS||width/height<.4||width/height>2.5)throw new Error(`輸出每邊限 200–${MAX_SIDE} px、總計 1 億像素，寬高比限 0.4–2.5`);
  return project.canvasSpace===2?{width,height,w:width/2,h:height/2,scale:2,dpi:s.dpi}:{width,height,w:900,h:900*height/width,scale:width/900,dpi:s.dpi};
+}
+// 匯出倍率只放大像素與 DPI，不改排版；紙面尺寸（px÷DPI）保持不變。
+export function exportInfo(project,factor=1){
+ const d=sizeInfo(project),limit=Math.min(MAX_SIDE/d.width,MAX_SIDE/d.height,Math.sqrt(MAX_PIXELS/(d.width*d.height)));
+ const f=Math.max(1,Math.min(Number(factor)||1,limit));
+ // 四捨五入後仍可能稍超上限（例如 100,003,916 像素）：超出時改為向下取整。與 backend/archives.py poster_sizes 相同。
+ let width=Math.round(d.width*f),height=Math.round(d.height*f);
+ if(width*height>MAX_PIXELS||width>MAX_SIDE||height>MAX_SIDE){width=Math.floor(d.width*f);height=Math.floor(d.height*f);}
+ return {...d,factor:f,width,height,scale:d.scale*f,dpi:Math.round(d.dpi*f)};
 }
 export function resizeProject(project,page,{scaleContents=false}={}){
  upgradeCanvasCoordinates(project);

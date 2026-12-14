@@ -14,11 +14,9 @@ test('three-stage flow sends missing activity or product data back to its editor
  p.nodes[0].price='33';assert.equal(firstIncomplete(p,3),null);
  p.template='custom';p.background=null;assert.equal(firstIncomplete(p,3).step,1);
 });
-test('preview is available before review, download requires current revision confirmation',()=>{
- const p=ready();assert.equal(firstIncomplete(p,3),null);
- assert.equal(firstIncomplete(p,4).step,3);p.reviewedRevision=p.revision;
- assert.equal(firstIncomplete(p,4),null);touch(p);
- assert.equal(firstIncomplete(p,3),null);assert.equal(firstIncomplete(p,4).step,3);
+test('the preview stage only needs complete data; there is no separate confirmation step',()=>{
+ const p=ready();assert.equal(firstIncomplete(p,3),null);assert.equal(firstIncomplete(p,4),null);
+ p.nodes[0].price='';assert.equal(firstIncomplete(p,4).step,2);
 });
 test('backup import cannot carry a prior review or jump to the download stage',()=>{
  const p=ready();p.reviewedRevision=p.revision;p.step=6;

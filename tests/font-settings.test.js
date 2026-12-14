@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {setFontSize,requestedFontSize} from '../src/font-settings.js';
+import {setFontSize,requestedFontSize,priceSizeForDigitMm,priceDigitMm} from '../src/font-settings.js';
 import {retailText} from '../src/retail.js';
 import {productNode,defaultProject,parseBackup} from '../src/model.js';
 const asset={id:'rice',name:'Rice',sku:'',spec:'1kg',imageUrl:'data:image/png;base64,eA=='};
@@ -28,4 +28,12 @@ test('empty and invalid font input leaves the previous value unchanged',()=>{
 });
 test('old specification default shown in the panel matches its requested render size',()=>{
  const n=productNode(asset);assert.equal(requestedFontSize(n,'spec'),Math.min(n.fontSize,n.h*.052)*.8);assert.ok(requestedFontSize(n,'spec')<n.fontSize);
+});
+test('price digit height in mm converts to font size and back',()=>{
+ const legacy={page:{width:1800,height:2560,unit:'px',dpi:150},canvasSpace:2};
+ const size=priceSizeForDigitMm(legacy,15);
+ assert.ok(Math.abs(size-60.7)<0.1);
+ assert.ok(Math.abs(priceDigitMm(legacy,size)-15)<1e-9);
+ const a3={page:{width:297,height:420,unit:'mm',dpi:300},canvasSpace:2};
+ assert.ok(Math.abs(priceDigitMm(a3,priceSizeForDigitMm(a3,15))-15)<1e-9);
 });

@@ -27,3 +27,11 @@ class CampaignTemplateTests(IsolatedAuthTest):
         self.assertEqual(result['rows'][0]['sku'],'BD-101643')
         self.assertEqual(result['rows'][0]['price'],'33')
         self.assertEqual(result['rows'][0]['quantity'],2)
+
+    def test_template_offers_the_picture_layout_dropdown(self):
+        response=authenticated_client(app).get('/api/campaign-template')
+        sheet=load_workbook(BytesIO(response.content))['活動商品']
+        self.assertEqual(sheet['T1'].value,'擺法')
+        self.assertIn('斜向錯疊',sheet['T1'].comment.text)
+        rules=sheet.data_validations.dataValidation
+        self.assertTrue(any('瓶配禮盒' in (r.formula1 or '') and 'T2:T13' in str(r.sqref) for r in rules))

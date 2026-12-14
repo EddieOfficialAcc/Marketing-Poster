@@ -1,4 +1,6 @@
+# 測試及本機產生的檔案不放進映像（映像按 *.py 複製全部模組）
+test_*.py
+zz_*.py
 __pycache__/
 *.pyc
 data/
-test_*.py

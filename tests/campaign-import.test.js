@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {matchCampaign,applyCampaign,snapshotCampaignImages} from '../src/campaign-import.js';
 import {UploadProductProvider} from '../src/products.js';
-import {defaultProject} from '../src/model.js';
+import {defaultProject,productNode} from '../src/model.js';
 const row={campaign:'活動',name:'秋田米',sku:'',spec:'1kg',price:'33',quantity:2,start:'2026-11-01',end:'2026-11-30',stores:'門店 A',row:2};
 test('Excel name ambiguity is never guessed; user must select an asset',async()=>{
  const provider=new UploadProductProvider([{id:'a',name:'秋田米',sku:'',aliases:[]},{id:'b',name:'秋田米',sku:'',aliases:[]}]);
@@ -85,7 +85,8 @@ test('four Excel codes match and snapshot all images into one unchanged offer',a
  const project=defaultProject();project.products=['a','b','c','d'].map(id=>({id,name:id,sku:id,spec:''}));
  applyCampaign(project,[matched]);
  assert.deepEqual(project.nodes[0].pictures.map(p=>p.productId),['a','b','c','d']);
- assert.equal(project.nodes[0].pictureLayout,'overlap');
+ // 圖片尺寸未量度（形狀不明）時不強行重疊。
+ assert.equal(project.nodes[0].pictureLayout,'side');
  assert.equal(project.nodes[0].price,'33');assert.equal(project.nodes[0].quantity,2);
  const snapshots={products:[]};await snapshotCampaignImages(snapshots,[matched],async a=>'snapshot-'+a.id);
  assert.equal(snapshots.products.length,4);
@@ -126,4 +127,54 @@ test('POS defaults prefer PNG then street then exact identifier filename, includ
  assert.equal(chosen.assetId,'warehouse','preserve a valid manual choice');
  const [missing]=await matchCampaign([{...row,code:'missing',libraryProducts:[]}],{});
  assert.equal(missing.assetId,'');
+});
+
+test('the Excel 擺法 column decides the group layout; blank falls back to the product shapes',async()=>{
+ const {attachCampaignPictures}=await import('../src/campaign-import.js');
+ const assets=[{id:'a',name:'a',sku:'a',spec:'',imageWidth:100,imageHeight:120},{id:'b',name:'b',sku:'b',spec:'',imageWidth:100,imageHeight:120}];
+ const make=()=>{const n=productNode(assets[0]);n.w=300;n.h=420;n.cardStyle='retail';return n;};
+ const base={assetId:'a',code:'A',code2:'B',companion:{assetId:'b'}};
+ const chosen=make();attachCampaignPictures(chosen,{...base,pictureLayout:'side'},assets);
+ assert.equal(chosen.pictureLayout,'side');
+ const automatic=make();attachCampaignPictures(automatic,base,assets);
+ assert.equal(automatic.pictureLayout,'diagonal');
+});
+test('price sheet origin shows a flag only for alcohol; others keep it as a suggestion, and the row layout comes from the sheet',()=>{
+ const p=defaultProject();p.template='retail';p.products=[{id:'a',name:'橄欖油',sku:'',spec:'500ml'}];
+ applyCampaign(p,[{...row,assetId:'a',name:'紅酒',origin:'西班牙',layoutRows:[1,2]},{...row,row:3,assetId:'a',name:'橄欖油',origin:'西班牙'},{...row,row:4,assetId:'a',name:'紅酒',origin:'火星'}]);
+ assert.deepEqual([p.nodes[0].origin,p.nodes[0].originName],['es','西班牙']);                       // 酒類預設顯示
+ assert.deepEqual([p.nodes[1].origin,p.nodes[1].originSuggested],[undefined,'es']);                // 其他商品預設不顯示，記下產地
+ assert.equal(p.nodes[2].origin,undefined);                                                         // 認不出的產地不猜
+ assert.deepEqual(p.retailRows,[1,2]);assert.equal(p.retailRowHeights.length,2);
+});
+test('hero slots from the price sheet get a taller first row',()=>{
+ const p=defaultProject();p.template='retail';p.products=[{id:'a',name:'酒',sku:'',spec:''}];
+ applyCampaign(p,Array.from({length:10},(_,i)=>({...row,row:i+2,assetId:'a',layoutRows:i===0?[2,4,4]:undefined})));
+ assert.deepEqual([p.retailRows,p.retailRowHeights],[[2,4,4],[1.45,1,1]]);
+});
+
+// 活動表有規格、貨號欄而留空：海報亦留空（不從素材補回 500g、001），與換表核對同一規則；沒有此欄才沿用素材。
+test('blank spec and code cells stay blank instead of being refilled from the asset',async()=>{
+ const {pictureCode}=await import('../src/paired-prices.js');
+ const blankRow={...row,spec:'',sku:''};
+ const p=defaultProject();p.products=[{id:'a',name:'秋田米',sku:'001',spec:'500g'}];
+ applyCampaign(p,[{...blankRow,assetId:'a'}],'new.xlsx',['name','spec','sku','price','quantity']);
+ const n=p.nodes[0];
+ assert.equal(n.spec,'');assert.equal(pictureCode(n,n.pictures[0],p.products[0]),'');
+ const q=defaultProject();q.products=[{id:'a',name:'秋田米',sku:'001',spec:'500g'}];
+ applyCampaign(q,[{...blankRow,assetId:'a'}],'old.xlsx',['name','price','quantity']);
+ assert.equal(q.nodes[0].spec,'500g');assert.equal(q.nodes[0].sku,'001');
+});
+
+test('an origin without a flag image keeps the buyer text',async()=>{
+ const {originOf}=await import('../src/campaign-import.js');
+ assert.deepEqual(originOf({name:'米',origin:'芬兰'}),{originSuggestedName:'芬兰'});
+ assert.deepEqual(originOf({name:'米',origin:''}),{});
+});
+test('a single-product row prints the sheet code even when the chosen picture has another SKU',async()=>{
+ const {pictureCode}=await import('../src/paired-prices.js');
+ const p=defaultProject();p.products=[{id:'a',name:'秋田米',sku:'PHOTO-05',spec:'1kg'}];
+ applyCampaign(p,[{...row,sku:'SHEET-77',assetId:'a'}],'sale.xlsx',['sku']);
+ const n=p.nodes[0];
+ assert.deepEqual(n.pictures.map(pic=>pictureCode(n,pic,p.products[0])),['SHEET-77']);
 });

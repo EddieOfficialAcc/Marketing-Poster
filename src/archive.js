@@ -1,8 +1,25 @@
+import {copyProject} from './editor-history.js';
 import {repairPairedPriceBindings} from './paired-prices.js';
 import {requestSignal} from './request-signal.js';
 import {hashBlob} from './content-hash.js';
 const templatePaths={membership:'output/evaluation/membership-background-v1.png',promotion:'output/evaluation/promotion-background-v1.png'};
 const templates=new Map(),hashes=new Map(),blobHashes=new WeakMap(),uploads=new Map();
+// 多人編輯：每個活動記住本頁讀到／上次存到的伺服器版本（digest），存檔時一併送出；伺服器有他人較新的內容時拒絕覆蓋。
+// 同一活動的存檔按次序進行，每次帶最新的基準，本頁的自動保存與提交不會互相誤判為衝突。
+// 基準亦記在此瀏覽器（localStorage）：重新開啟頁面恢復本機草稿時，第一次自動保存仍帶上次同步的基準。
+const BASES_KEY='poster-archive-bases',queues=new Map();
+const bases=new Map((()=>{try{const v=JSON.parse(globalThis.localStorage?.getItem(BASES_KEY)||'[]');return Array.isArray(v)?v.slice(-200):[];}catch{return [];}})());
+function rememberBase(campaignId,digest){
+ if(campaignId&&digest){bases.delete(campaignId);bases.set(campaignId,digest);}else bases.delete(campaignId);
+ try{globalThis.localStorage?.setItem(BASES_KEY,JSON.stringify([...bases].slice(-200)));}catch{}
+}
+// 開啟任務／活動存檔／匯入備份時，以伺服器上此活動最新版本為基準（之後有人保存即衝突，不會互相覆蓋）。
+export function setArchiveBase(campaignId,digest){rememberBase(campaignId,digest);}
+export function archiveBase(campaignId){return bases.get(campaignId)||'';}
+// 與伺服器一致時的內容指紋（只重新生成預覽、內容不變時不同於 digest）：確認時送回，表示核對的是這份內容。
+const contents=new Map();
+export function setArchiveContent(campaignId,content){if(campaignId&&content)contents.set(campaignId,content);}
+export function archiveContent(campaignId){return contents.get(campaignId)||'';}
 export function blobData(blob){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(new Error('無法讀取圖片資料'));reader.readAsDataURL(blob);});}
 async function request(url,options){
  const response=await fetch(url,{...options,signal:requestSignal(120000)});
@@ -37,8 +54,16 @@ async function syncImages(resources,onProgress){
   }
  }));
 }
-export async function archiveVersion(project,{poster=null,confirmedBy='',onProgress}={}){
- const snapshot=structuredClone(project);
+const saving=new Map();   // 各活動進行中的存檔數：期間伺服器版本與基準不同是本頁自己的保存，不是其他人的修改
+export function archiveSaving(campaignId){return (saving.get(campaignId)||0)>0;}
+export function archiveVersion(project,options={}){
+ const copy=copyProject(project),id=copy.archiveCampaignId||'';   // 呼叫時的內容（排隊期間的修改由下一次存檔處理）
+ saving.set(id,(saving.get(id)||0)+1);
+ const run=(queues.get(id)||Promise.resolve()).catch(()=>{}).then(()=>saveVersion(copy,options))
+  .finally(()=>{const left=(saving.get(id)||1)-1;if(left)saving.set(id,left);else saving.delete(id);});
+ queues.set(id,run);return run;
+}
+async function saveVersion(snapshot,{poster=null,confirmedBy='',onProgress}={}){
  repairPairedPriceBindings(snapshot);
  delete snapshot.step;delete snapshot.archiveReceipt;
  const path=templatePaths[snapshot.template];
@@ -53,28 +78,48 @@ export async function archiveVersion(project,{poster=null,confirmedBy='',onProgr
   }
   snapshot.templateImage=templates.get(path);
  }else delete snapshot.templateImage;
- if(snapshot.template==='retail'){
-  for(const [key,path] of [['retailHeader','assets/retail/header.png'],['retailLogo','assets/retail/logo.png']])if(!snapshot[key]){
-   if(!templates.has(path)){const response=await fetch(path);if(!response.ok)throw new Error('品牌素材無法載入');templates.set(path,await blobData(await response.blob()));}
-   snapshot[key]=templates.get(path);
-  }
- }
+ // 頂部橫幅及 Logo 按版式從 assets 載入；只有上傳的自訂頂部設計才存入項目。
+ if(!snapshot.retailHeaderCustom)delete snapshot.retailHeader;
+ delete snapshot.retailLogo;
  const resources=new Map(),sources=new Set();onProgress?.({phase:'check'});
  async function reference(source){const digest=await sourceHash(source);resources.set(digest,source);sources.add(source);return {assetHash:digest};}
  for(const collection of ['products','icons','backgrounds'])for(const asset of snapshot[collection]||[])asset.imageUrl=await reference(asset.imageUrl);
- for(const key of ['background','templateImage','retailHeader','retailLogo'])if(snapshot[key])snapshot[key]=await reference(snapshot[key]);
+ for(const key of ['background','templateImage','retailHeader','retailLogo','retailBackground'])if(snapshot[key])snapshot[key]=await reference(snapshot[key]);
  const posterRef=poster?await reference(poster):null;
  for(const key of hashes.keys())if(!sources.has(key))hashes.delete(key);
- const body=JSON.stringify({latestOnly:true,campaignId:snapshot.archiveCampaignId,project:snapshot,poster:posterRef,confirmed:!!confirmedBy,confirmedBy});
+ const id=snapshot.archiveCampaignId,body=JSON.stringify({latestOnly:true,campaignId:id,project:snapshot,poster:posterRef,confirmed:!!confirmedBy,confirmedBy,...(bases.get(id)?{baseDigest:bases.get(id)}:{})});
  if(new TextEncoder().encode(body).length>2*1024*1024)throw new Error('活動資料超過 2 MB，請減少過長的文字或非圖片資料');
  for(let attempt=0;attempt<2;attempt++){
   await syncImages(resources,onProgress);onProgress?.({phase:'save'});
-  try{return await request('/api/archives/incremental',{method:'POST',headers:{'Content-Type':'application/json'},body});}
+  try{
+   const receipt=await request('/api/archives/incremental',{method:'POST',headers:{'Content-Type':'application/json'},body});
+   if(id&&receipt?.digest&&receipt.reason!=='stale'){rememberBase(id,receipt.digest);setArchiveContent(id,receipt.contentDigest);}   // 過期而未保存的不更新基準
+   return receipt;
+  }
   catch(error){if(attempt||error.status!==409||error.detail?.code!=='missing_assets')throw error;}
  }
 }
 export const listArchives=(offset=0)=>request(`/api/archives?latest_only=true&offset=${offset}`);
-export const getArchive=id=>request(`/api/archives/${encodeURIComponent(id)}/project`);
+// 項目只帶圖片校驗碼；圖片分開並行下載（瀏覽器長期快取），再還原為 data URL，其餘程式不用改。
+export async function getArchive(id){
+ const full=await request(`/api/archives/${encodeURIComponent(id)}/project?refs=1`),project=full.project,slots=[];
+ for(const collection of ['products','icons','backgrounds'])for(const asset of project[collection]||[])if(asset.imageUrl?.assetHash)slots.push([asset,'imageUrl']);
+ for(const key of ['background','templateImage','retailHeader','retailLogo','retailBackground'])if(project[key]?.assetHash)slots.push([project,key]);
+ const digests=[...new Set(slots.map(([owner,key])=>owner[key].assetHash))],images=new Map();let next=0;
+ await Promise.all(Array.from({length:Math.min(6,digests.length)},async()=>{
+  while(next<digests.length){
+   const digest=digests[next++],response=await fetch(`/api/archive-assets/${digest}`,{signal:requestSignal(120000)});
+   if(response.status===401)throw new Error('登入已過期，請重新登入');
+   if(!response.ok)throw new Error(`存檔圖片無法載入 (${response.status})`);
+   const data=await blobData(await response.blob());images.set(digest,data);  // 之後存檔不用重算校驗碼
+  }
+ }));
+ // Only retain the latest archive's image strings. A failed load must not pin partial downloads.
+ hashes.clear();
+ for(const [digest,data] of images)hashes.set(data,Promise.resolve(digest));
+ for(const [owner,key] of slots)owner[key]=images.get(owner[key].assetHash);
+ return full;
+}
 
 export const deleteCampaign=id=>request(`/api/campaigns/${encodeURIComponent(id)}`,{method:'DELETE'});
 

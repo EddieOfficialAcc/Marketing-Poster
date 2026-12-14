@@ -263,7 +263,7 @@ def reconstruct_pdf(data, page_number=1, recognize=ocr_lines):
                     if entry['mask']:
                         pix = fitz.Pixmap(pix, fitz.Pixmap(doc, entry['mask']))
                     img = Image.frombytes('RGBA' if pix.alpha else 'RGB', (pix.width, pix.height), pix.samples)
-                    img.thumbnail((1800, 1800), Image.Resampling.LANCZOS)
+                    img.thumbnail((2400, 2400), Image.Resampling.LANCZOS)
                     cache[xref] = data_url(png(img))
                 r = entry['rect']
                 items.append({'imageUrl': cache[xref], 'box': [r.x0, r.y0, r.width, r.height]})

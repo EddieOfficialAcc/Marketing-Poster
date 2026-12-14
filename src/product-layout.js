@@ -1,17 +1,20 @@
+import {productNameText} from './brands.js';
 import {retailFonts,originalLabel,offer,defaultRegions,retailText,region} from './retail.js';
 import {requestedFontSize} from './font-settings.js';
 // Rebuild layout from text metrics; never reuse coordinates from another mode.
 export function applyProductLayout(node,measure,style=node.cardStyle||'classic'){
+ // 設計師標準規格：位置由標準規則（品牌→名稱→規格→原價、價格緊接文字）決定，不產生自訂區域。
+ if(Number.isFinite(node.textScaleX)&&style==='retail'){node.cardStyle='retail';delete node.regions;return;}
  if(!['classic','retail'].includes(style))throw new Error('商品排版無效');
  const probe={...node,cardStyle:style,regions:undefined},side=style==='retail',gap=Math.max(4,node.h*.018),pad=node.w*.02;
- const textWidth=node.w*(side?.49:.96),priceWidth=node.w*(side?.43:.96);
+ const textWidth=node.w*(side?.47:.96),priceWidth=node.w*(side?.47:.96);
  function height(value,width,size,font,weight,lineHeight=1.15){
   if(!value)return 0;let count=0;
   for(const line of String(value).split('\n')){let row='';count++;for(const ch of line){if(row&&measure(row+ch,size,font,weight)>width){count++;row='';}row+=ch;}}
   return count*size*lineHeight+Math.max(2,size*.05);
  }
  const text={};
- for(const [key,value] of [['name',node.name],['spec',node.spec],['original',originalLabel(node)]]){
+ for(const [key,value] of [['name',productNameText(node)],['spec',node.spec],['original',originalLabel(node)]]){
   const setting=node.textStyles?.[key]||{},size=requestedFontSize(probe,key);
   text[key]=height(value,textWidth,size,retailFonts[setting.font||'sans'],setting.bold?700:400,setting.lineHeight||1.15);
  }
@@ -27,7 +30,7 @@ export function applyProductLayout(node,measure,style=node.cardStyle||'classic')
  put('image',0,0,node.w,imageHeight);
  const top=imageHeight+gap;let y=top;
  for(const key of ['name','spec','original']){put(key,pad,y,textWidth,text[key]||1);if(text[key])y+=text[key]+gap;}
- put('price',side?node.w*.55:pad,side?top:y,priceWidth,priceHeight);
+ put('price',side?node.w*.51:pad,side?top:y,priceWidth,priceHeight);
  // Preserve the requested size when switching mode (new default area heights
  // must not secretly become a different price size).
  node.cardStyle=style;node.regions=regions;node.priceFontSize=priceSize;
@@ -36,7 +39,10 @@ export function applyProductLayout(node,measure,style=node.cardStyle||'classic')
 
 // Detect painted text collisions, not merely intersections of empty edit boxes.
 export function overlappingText(node,measure){
- const items=retailText(node,measure).filter(p=>p.type==='text'&&p.part&&p.text.trim()).map(p=>({part:p.part,x:p.x,y:p.y,w:measure(p.text,p.size,p.family,p.weight),h:p.size*1.15}));
+ // 每行文字的高度按該部分的行距（最多 1.15 倍字號）：A2 標準規格行距只有 1.08–1.12 倍（設計師規格），
+ // 按固定 1.15 倍計算會把正常相鄰的兩行誤判為重疊，令 A2 海報永遠不能生成。
+ const lineHeight=part=>Math.min(1.15,Number(node.textStyles?.[part]?.lineHeight)||1.15);
+ const items=retailText(node,measure).filter(p=>p.type==='text'&&p.part&&p.text.trim()).map(p=>({part:p.part,x:p.x,y:p.y,w:measure(p.text,p.size,p.family,p.weight)*(p.sx||1),h:p.size*lineHeight(p.part)}));
  const pairs=[];
  for(let i=0;i<items.length;i++)for(let j=i+1;j<items.length;j++){
   const a=items[i],b=items[j];
@@ -62,7 +68,7 @@ export function separateImageFromText(node,measure){
  if(node.imageOnly)return false;
  const image=region(node,'image'),gap=Math.max(4,node.h*.018);
  // Badge text (part null) sits inside the image by design, so it does not count as overlapping text.
- const text=retailText(node,measure).filter(p=>p.type==='text'&&p.part&&p.text.trim()&&p.x<image.x+image.w&&p.x+measure(p.text,p.size,p.family,p.weight)>image.x);
+ const text=retailText(node,measure).filter(p=>p.type==='text'&&p.part&&p.text.trim()&&p.x<image.x+image.w&&p.x+measure(p.text,p.size,p.family,p.weight)*(p.sx||1)>image.x);
  const top=Math.min(...text.map(p=>p.y));
  if(!Number.isFinite(top)||image.y+image.h<=top-gap+.01)return false;
  const height=top-gap-image.y;

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {newProject,newProjectFromPoster,backgroundChoices} from '../src/new-project.js';
 const previous={archiveCampaignId:'old',campaign:{name:'Old',start:'2026-01-01',end:'2026-01-02',stores:'Old store'},nodes:[{id:'old',price:'20'}],products:[{id:'rice',name:'Rice',aliases:['rice'],imageUrl:'data:image/png;base64,eA=='}],page:{width:500,height:500},cutoutPending:{id:'old'},reviewedRevision:7,parentArchiveId:'old'};
 test('new project starts with a distinct campaign and empty editable content',()=>{
- const n=newProject(previous,{name:'New sale',template:'retail'});assert.notEqual(n.archiveCampaignId,previous.archiveCampaignId);assert.equal(n.campaign.name,'New sale');assert.equal(n.campaign.start,'');assert.equal(n.campaign.stores,'');assert.deepEqual(n.nodes,[]);assert.equal(n.step,1);assert.equal(n.revision,1);assert.equal(n.status,'draft');assert.equal(n.cutoutPending,undefined);assert.equal(n.parentArchiveId,undefined);assert.equal(n.page,undefined);assert.deepEqual(n.retailRows,[3,3,4]);
+ const n=newProject(previous,{name:'New sale',template:'retail'});assert.notEqual(n.archiveCampaignId,previous.archiveCampaignId);assert.equal(n.campaign.name,'New sale');assert.equal(n.campaign.start,'');assert.equal(n.campaign.stores,'');assert.deepEqual(n.nodes,[]);assert.equal(n.step,1);assert.equal(n.revision,1);assert.equal(n.status,'draft');assert.equal(n.cutoutPending,undefined);assert.equal(n.parentArchiveId,undefined);assert.deepEqual(n.page,{width:297,height:420,unit:'mm',dpi:300});assert.deepEqual(n.retailRows,[3,3,4]);
 });
 test('reusing the library never copies old canvas or mutates original assets',()=>{const n=newProject(previous);n.products[0].name='Edited';n.products[0].aliases.push('new');assert.equal(previous.products[0].name,'Rice');assert.deepEqual(previous.products[0].aliases,['rice']);assert.deepEqual(n.nodes,[]);});
 test('new project can start without any old assets',()=>{const n=newProject(previous,{keepAssets:false});assert.deepEqual(n.products,[]);assert.deepEqual(n.icons,[]);assert.notEqual(newProject(previous).archiveCampaignId,n.archiveCampaignId);assert.throws(()=>newProject(previous,{template:'unknown'}));});
@@ -35,4 +35,13 @@ test('duplicate PDF content has one choice and repeated upload reuses its id',()
  const choices=backgroundChoices([a,duplicate,different]);assert.equal(choices.length,2);assert.notEqual(choices[0].label,choices[1].label);
  const p=newProjectFromPoster({...previous,backgrounds:[a,duplicate]}, {...a,id:'new-upload'}, {width:1000,height:1400});
  assert.equal(p.backgrounds.length,1);assert.equal(p.backgroundId,'first');assert.equal(p.step,1);
+});
+
+test('assets removed from the library are not carried into a new project, so the upload quota is free again',()=>{
+ const hidden=Array.from({length:100},(_,i)=>({id:`h${i}`,name:`舊${i}`,imageUrl:'data:image/png;base64,eA==',libraryHidden:true}));
+ const old={...previous,products:hidden,nodes:hidden.map(a=>({id:`n-${a.id}`,type:'product',productId:a.id}))};
+ assert.deepEqual(newProject(old).products,[]);
+ // 可見的透明底圖保留其原圖（原圖已隱藏），否則透明底圖會從素材庫消失
+ const cut={...previous,products:[{id:'raw',name:'原圖',imageUrl:'data:image/png;base64,eA==',libraryHidden:true},{id:'cut',name:'透明底',source:'cutout',originalAssetId:'raw',imageUrl:'data:image/png;base64,eA=='}]};
+ assert.deepEqual(newProject(cut).products.map(a=>a.id),['raw','cut']);
 });

@@ -5,10 +5,13 @@ import {autoLayoutPictures,addPicture} from '../src/composition.js';
 import {sizeInfo} from '../src/sizing.js';
 const asset=(id,w,h)=>({id,name:id,sku:'',spec:'',imageWidth:w,imageHeight:h,imageUrl:'data:image/png;base64,iVBORw0KGgo='});
 const overlaps=(a,b)=>a.x<b.x+b.w-1e-8&&a.x+a.w>b.x+1e-8&&a.y<b.y+b.h-1e-8&&a.y+a.h>b.y+1e-8;
-test('three-image automatic layout chooses sides for tall bottles and rows for wide packs',()=>{
- for(const [w,h,expected] of [[100,300,'side'],[400,100,'stack']]){
+test('three-image automatic layout: tall bottles stand in a row, long flat packs cascade like the posters',()=>{
+ for(const [w,h,expected] of [[100,300,'side'],[400,100,'cascade']]){
   const assets=[asset('a',w,h),asset('b',w,h)],node=productNode(assets[0]);node.w=300;node.h=400;addPicture(node,'b');addPicture(node,'b');node.pictureLayout='side';autoLayoutPictures(node,assets);
-  assert.equal(node.pictureLayout,expected);assert.equal(overlaps(...node.pictures),false);
+  assert.equal(node.pictureLayout,expected);
+  if(expected==='side')assert.equal(overlaps(...node.pictures),false);
+  // cascade: each pack behind sits higher and keeps its top half clear of the one in front
+  else node.pictures.slice(0,-1).forEach((back,i)=>{const front=node.pictures[i+1];assert.ok(back.y+back.h/2<=front.y+1e-9);});
  }
 });
 test('one product has a bounded feature size rather than filling the whole poster',()=>{

@@ -11,30 +11,40 @@ from starlette.concurrency import run_in_threadpool
 try:
     from .poster_pdf import router as poster_pdf_router
     from .poster_auto import router as poster_auto_router
-    from .workflow import router as workflow_router
+    from .workflow import router as workflow_router, start_background as start_workflow_background
+    from .materials import router as materials_router
+    from .buyers import router as buyers_router
+    from .price_batches import router as price_batches_router
     from .auth import router as auth_router, protect, sync_admin
     from .campaigns import parse_campaign
     from .product_library import router as product_library_router, enrich_campaign
     from .archives import router as archive_router, cleanup_pending_assets
     from . import cutout_jobs
     from .model_cache import ensure_model, ModelDownloadError
+    from .diagnostics import router as diagnostics_router, VERSION
 except ImportError:
     from poster_pdf import router as poster_pdf_router
     from poster_auto import router as poster_auto_router
-    from workflow import router as workflow_router
+    from workflow import router as workflow_router, start_background as start_workflow_background
+    from materials import router as materials_router
+    from buyers import router as buyers_router
+    from price_batches import router as price_batches_router
     from auth import router as auth_router, protect, sync_admin
     from campaigns import parse_campaign
     from product_library import router as product_library_router, enrich_campaign
     from archives import router as archive_router, cleanup_pending_assets
     import cutout_jobs
     from model_cache import ensure_model, ModelDownloadError
+    from diagnostics import router as diagnostics_router, VERSION
 
 @asynccontextmanager
 async def lifespan(app):
     await run_in_threadpool(sync_admin)
     await run_in_threadpool(cutout_jobs.cleanup, compact=True)
     await run_in_threadpool(cleanup_pending_assets)
+    stop = start_workflow_background()   # review-deadline locks and overdue email reminders
     yield
+    stop.set()
 
 app = FastAPI(title="Poster image processing", docs_url=None, redoc_url=None, lifespan=lifespan)
 app.middleware("http")(protect)
@@ -44,7 +54,11 @@ app.include_router(cutout_jobs.router)
 app.include_router(poster_pdf_router)
 app.include_router(poster_auto_router)
 app.include_router(workflow_router)
+app.include_router(materials_router)
+app.include_router(buyers_router)
+app.include_router(price_batches_router)
 app.include_router(product_library_router)
+app.include_router(diagnostics_router)
 MAX_BYTES = 12 * 1024 * 1024
 MAX_PIXELS = 25_000_000
 _session = None
@@ -88,8 +102,8 @@ def process_image(data, progress=lambda stage: None):
         raise HTTPException(503, "等待圖片處理超時，請檢查服務狀態")
     try:
         image = decode_image(data)
-        # Marketing output is 1800px wide; bound CPU and memory for camera originals.
-        image.thumbnail((1800, 1800), Image.Resampling.LANCZOS)
+        # HD export renders up to ~3600px wide; bound CPU and memory for camera originals.
+        image.thumbnail((2400, 2400), Image.Resampling.LANCZOS)
         progress('loading')
         from rembg import new_session, remove
         if _session is None:
@@ -118,7 +132,7 @@ cutout_jobs._processor = process_image
 
 @app.get("/api/health")
 def health():
-    return {"service": "cutout", "model_loaded": _session is not None}
+    return {"service": "cutout", "model_loaded": _session is not None, "version": VERSION}
 
 
 @app.post("/api/remove-background")

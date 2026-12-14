@@ -3,6 +3,7 @@
 import { uid } from './model.js';
 import {isUploadAsset} from './library-delete.js';
 import { ProductFileIndex } from './file-index.js';
+export const MAX_ASSETS = 100;
 export class UploadProductProvider {
   constructor(products) { this.products = products; }
   index() { return new ProductFileIndex(this.products.filter(p=>isUploadAsset(p,this.products))); }
@@ -21,7 +22,11 @@ export class UploadProductProvider {
     return product;
   }
   async upload(file) {
-    const imageUrl = await readImage(file);
+    return this.add(file, await readImage(file));
+  }
+  // 讀圖完成後才加入：上限在加入的同一刻檢查（中間沒有等待），同時進行的多次上傳不會超過上限。
+  add(file, imageUrl) {
+    if (this.products.length >= MAX_ASSETS) throw new Error(`最多儲存 ${MAX_ASSETS} 張素材`);
     const product = { id: uid(), externalId: null, source: 'upload', assetVersion: 1,
       name: file.name.replace(/\.[^.]+$/, '').slice(0, 100), filename: file.name, aliases: [], sku: '', spec: '', imageUrl,
       createdAt: new Date().toISOString() };
@@ -59,7 +64,7 @@ function database() {
       for(const name of ['projects','posterPdfs'])if(!request.result.objectStoreNames.contains(name))request.result.createObjectStore(name);
     };
     request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
+    request.onerror = () => reject(request.error||new Error('瀏覽器資料庫無法開啟'));
   });
   return dbPromise;
 }
@@ -71,7 +76,7 @@ export async function loadProject() {
     const tx=db.transaction('projects'),store=tx.objectStore('projects');
     const draft=store.get('current'),revision=store.get('current-revision');
     tx.oncomplete=()=>{draftRevision=revision.result??0;resolve(draft.result??null);};
-    tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||new Error('讀取草稿中斷'));
+    tx.onerror=()=>reject(tx.error||new Error('讀取草稿失敗'));tx.onabort=()=>reject(tx.error||new Error('讀取草稿中斷'));
   });
 }
 export async function saveProject(snapshot) {
@@ -93,7 +98,8 @@ export async function saveProject(snapshot) {
       store.put(snapshot,'current');store.put(nextRevision,'current-revision');
     };
     tx.oncomplete=()=>{draftRevision=nextRevision;resolve();};
-    tx.onerror=()=>reject(conflict||tx.error);
+    // 部分瀏覽器出錯時 tx.error 為 null：一律回傳有訊息的錯誤，呼叫端才可顯示原因（不可拒絕為 null）。
+    tx.onerror=()=>reject(conflict||tx.error||new Error('瀏覽器儲存失敗'));
     tx.onabort=()=>reject(conflict||tx.error||new Error('儲存中斷'));
   });
 }
@@ -106,20 +112,20 @@ export async function savePosterPdf(backgroundId,record,keepIds=[]){
     const tx=db.transaction('posterPdfs','readwrite'),store=tx.objectStore('posterPdfs');
     const keys=store.getAllKeys();
     keys.onsuccess=()=>{for(const key of keys.result)if(key!==backgroundId&&!keepIds.includes(key))store.delete(key);store.put(record,backgroundId);};
-    tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||new Error('保存舊海報 PDF 中斷'));
+    tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error||new Error('保存舊海報 PDF 失敗'));tx.onabort=()=>reject(tx.error||new Error('保存舊海報 PDF 中斷'));
   });
 }
 export async function loadPosterPdf(backgroundId){
   const db=await database();
   return new Promise((resolve,reject)=>{
     const request=db.transaction('posterPdfs').objectStore('posterPdfs').get(backgroundId);
-    request.onsuccess=()=>resolve(request.result??null);request.onerror=()=>reject(request.error);
+    request.onsuccess=()=>resolve(request.result??null);request.onerror=()=>reject(request.error||new Error('讀取舊海報 PDF 失敗'));
   });
 }
 export async function posterPdfIds(){
   const db=await database();
   return new Promise((resolve,reject)=>{
     const request=db.transaction('posterPdfs').objectStore('posterPdfs').getAllKeys();
-    request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);
+    request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error||new Error('讀取瀏覽器資料失敗'));
   });
 }

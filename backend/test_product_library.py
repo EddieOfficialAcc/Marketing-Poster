@@ -125,6 +125,32 @@ class ProductLibraryTests(unittest.TestCase):
             self.assertTrue(result['errors'])
             self.assertEqual(result['rows'][0]['libraryProducts'],[])
 
+    def test_item_ids_disambiguate_primary_and_companion_codes(self):
+        sheet = self.sheet()
+        sheet[0].extend(['code', 'code2', 'Item_ID2'])
+        sheet[1].extend(['milk', 'TEA', '22'])
+        items = {str(key): {'code': code, 'name': str(key), 'barcodes': []}
+                 for key, code in [(4837, 'MILK'), (4838, 'MILK'), (21, 'TEA'), (22, 'TEA')]}
+        with patch.object(library, 'lookup_items', return_value=items) as lookup, patch.object(library, 'photo_index', return_value={}):
+            result = library.enrich_campaign(parse_rows(sheet))
+        self.assertFalse(result['errors'], result['errors'])
+        lookup.assert_called_once_with(['22', '4837'], ['TEA', 'milk'])
+        row = result['rows'][0]
+        self.assertEqual((row['name'], row['companion']['productid']), ('4837／22', '22'))
+
+    def test_conflicting_item_id_and_code_never_silently_replace_the_sheet_id(self):
+        sheet = self.sheet()
+        sheet[0].extend(['code', 'code2', 'Item_ID2'])
+        sheet[1].extend(['MILK', 'TEA', '22'])
+        items = {str(key): {'code': code, 'name': str(key), 'barcodes': []}
+                 for key, code in [(4837, 'TEA'), (22, 'MILK')]}
+        with patch.object(library, 'lookup_items', return_value=items), patch.object(library, 'photo_index', return_value={}):
+            result = library.enrich_campaign(parse_rows(sheet))
+        self.assertEqual(len(result['errors']), 2, result['errors'])
+        row = result['rows'][0]
+        self.assertEqual((row['productid'], row['companion']['productid']), ('4837', '22'))
+        self.assertTrue(all('Item_ID' in message for message in result['errors']))
+
     def test_pair_codes_share_row_offer_but_resolve_separate_photos(self):
         sheet=self.sheet();sheet[0][1]='code';sheet[1][1]='BD-101643'
         sheet[0].append('code2');sheet[1].append('HD-236187')
@@ -153,3 +179,18 @@ class IdentifierIndexTests(unittest.TestCase):
         self.assertIs(identifier_index(entries),identifier_index(entries))
         refreshed={**entries,'new':('街貨',Path('/tmp'),Path('NEW.jpg'),'NEW.jpg')}
         self.assertEqual(len(matching_photos(refreshed,['NEW'])),1)
+
+
+class LookupProductTests(unittest.TestCase):
+    def test_a_product_id_gives_its_pos_name_code_and_library_photos(self):
+        from unittest.mock import patch
+        from pathlib import Path
+        from backend import product_library as library
+        photos = {'a': ('街貨', Path('/photos'), Path('/photos/BD-101643.jpg'), 'BD-101643.jpg'),
+                  'b': ('倉貨', Path('/photos'), Path('/photos/other.png'), 'other.png')}
+        with patch.object(library, 'lookup_items', return_value={'4837': {'code': 'BD-101643', 'name': '牛油果油 1L', 'barcodes': []}}), \
+             patch.object(library, 'photo_index', return_value=photos):
+            found = library.lookup_product('4837')
+        self.assertEqual((found['name'], found['code'], [p['filename'] for p in found['photos']]), ('牛油果油 1L', 'BD-101643', ['BD-101643.jpg']))
+        with self.assertRaises(library.HTTPException):
+            library.lookup_product('abc')

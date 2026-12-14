@@ -1,10 +1,21 @@
 import {repairPairedPriceBindings} from './paired-prices.js';
-import {validPosterReuse} from './poster-reuse.js';
+import {validPosterReuse,validPosterReuseStash} from './poster-reuse.js';
 import {retailErrors,retailPageErrors,offer} from './retail.js';
 import {validPriceTag} from './price-tag.js';
 import {restoreTemplateSnapshot} from './template-layout.js';
 import {arrangeProducts} from './auto-layout.js';
+import {applyStandardSpec} from './standard-specs.js';
+import {RETAIL_THEMES,REGIONS,themeIssues} from './poster-themes.js';
 import {sizeInfo,upgradeCanvasCoordinates} from './sizing.js';
+import {needsOrigin,flagByCode} from './origin-flag.js';
+// 組內圖框（以圖區為單位）的上限：透明留白大的去底圖按商品放大後，圖框可遠大於圖區；排版與存檔校驗共用此上限。
+export const PICTURE_MAX=8;
+// 真實存在的 YYYY-MM-DD（Date.parse 會把 2027-02-31 順延成 3 月 3 日，不能用來檢查）。
+export function realDay(value){
+  const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value||''));if(!m)return false;
+  const d=new Date(Date.UTC(+m[1],+m[2]-1,+m[3]));
+  return d.getUTCFullYear()===+m[1]&&d.getUTCMonth()===+m[2]-1&&d.getUTCDate()===+m[3];
+}
 export const WIDTH = 900, HEIGHT = 1280;
 export function uid() {
   const crypto = globalThis.crypto;
@@ -56,6 +67,7 @@ export function validate(project) {
   const errors = retailPageErrors(project), warnings = [];
   if (!project.campaign.name.trim()) errors.push('請填寫活動名稱');
   if (!project.campaign.start || !project.campaign.end) errors.push('請填寫活動開始及結束日期');
+  else if (!realDay(project.campaign.start) || !realDay(project.campaign.end)) errors.push('活動日期不存在，請重新選擇（例如 2 月沒有 31 日）');
   else if (project.campaign.start > project.campaign.end) errors.push('結束日期不能早於開始日期');
   if (!project.campaign.stores.trim()) errors.push('請填寫適用門店範圍');
   for(const n of project.nodes.filter(n=>n.type==='imageIcon'))if(!(project.icons||[]).some(a=>a.id===n.iconId))errors.push('找不到標識圖片，請重新選擇');
@@ -63,6 +75,7 @@ export function validate(project) {
   if (!goods.length&&!(project.template==='custom'&&project.background&&project.posterReuse&&project.nodes.length)) errors.push('請至少加入一件商品');
   for (const n of goods) {
     const name = n.name.trim() || '未命名商品';
+    if(!n.imageOnly&&!n.origin&&needsOrigin(n))warnings.push(`${name}：酒類／油類商品請選擇產地國旗`);
     if(!n.imageOnly&&n.pdfOcr&&n.pdfReview!==true)errors.push(`${name}：請核對 PDF 識別的名稱、規格、總價及件數`);
     errors.push(...retailErrors(n).map(e=>`${name}：${e}`));
     if(n.cardStyle==='retail'&&n.quantity>1)warnings.push(`${name}：平均單價按${{integer:'整元',tenth:'一位小數',cent:'兩位小數'}[n.averageRounding||'tenth']}四捨五入，請核對展示價格`);
@@ -77,6 +90,10 @@ export function validate(project) {
     if(n.importedOffer && (moneyCents(n.price)!==moneyCents(n.importedOffer.price)||moneyCents(n.price2)!==moneyCents(n.importedOffer.price2)||n.quantity!==n.importedOffer.quantity))warnings.push(`${name}：價格或件數與匯入表格第 ${n.importedOffer.row} 行不同，請重新確認促銷來源`);
   }
   for (const n of project.nodes) if (n.x < 0 || n.y < 0 || n.x + n.w > WIDTH || n.y + n.h > HEIGHT) errors.push('有元素超出畫布，請調整位置或尺寸');
+  const theme=themeIssues(project);errors.push(...theme.errors);warnings.push(...theme.warnings);
+  // 業務回饋：圖片要去底，白底方塊會令商品顯得細小。
+  const opaque=goods.filter(n=>(n.pictures||[{productId:n.productId}]).some(p=>project.products.find(a=>a.id===p.productId)?.imageBounds?.opaque));
+  if(opaque.length)warnings.push(`${opaque.length} 件商品圖片尚未去底（白底方塊）：建議按「一鍵抠圖」，並確認不是外箱圖`);
   if (!['clean','retail'].includes(project.template)) warnings.push('目前底圖可能含歷史活動文字，請人工核對全部條款');
   warnings.push('未接入門店 POS：目前檢查不代表實際收銀價格一致');
   return { errors: [...new Set(errors)], warnings: [...new Set(warnings)] };
@@ -101,7 +118,8 @@ export function productNode(product, index = 0) {
   return { id: uid(), type: 'product', productId: product.id, name: product.name, sku: product.sku || '', spec: product.spec || '', price: '', quantity: 1,
     x: 50 + (index % 3) * 275, y: 210 + Math.floor(index / 3) % 3 * 320, w: 245, h: 285, shadow: 8, color: '#e52731', fontSize: 20 };
 }
-export function arrange(project) { arrangeProducts(project); }
+// 排列後按設計師標準規格（A3／A2 版式）設定字號；其他版式不受影響。
+export function arrange(project) { arrangeProducts(project); applyStandardSpec(project); }
 export function textEntries(project) {
   return project.nodes.filter(n=>!n.imageOnly).flatMap(n => n.type === 'product' ? [
     { id: n.id, field: 'name', label: '商品名稱', text: n.name },
@@ -111,10 +129,15 @@ export function textEntries(project) {
 }
 
 const imageSource = value => typeof value === 'string' && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(value);
-export function parseBackup(raw) {
+export function parseBackup(raw,{fromServer=false}={}) {
   let p;try{p=JSON.parse(raw);}catch{throw new Error('不是有效的海報專案 JSON 備份');}
+  return restoreProject(p,{fromServer});
+}
+// Takes ownership of the decoded archive. Validate it without serializing all image data again.
+export function restoreProject(p,{fromServer=false}={}){
   if(!p||typeof p!=='object'||p.schema!==1||!p.campaign||!Array.isArray(p.products)||!Array.isArray(p.nodes)||p.nodes.some(n=>!n||typeof n!=='object'))throw new Error('不是支援的海報專案備份');
   if(p.posterReuse!==undefined&&!validPosterReuse(p.posterReuse))throw new Error('舊海報遮蓋區格式錯誤');
+  if(p.posterReuseStash!==undefined&&!validPosterReuseStash(p.posterReuseStash))throw new Error('舊海報遮蓋區格式錯誤');
   upgradeCanvasCoordinates(p);
   const {w:WIDTH,h:HEIGHT}=sizeInfo(p);
   if(p.backgroundPlacement&&!(['x','y','w','h'].every(k=>Number.isFinite(p.backgroundPlacement[k]))&&p.backgroundPlacement.w>0&&p.backgroundPlacement.h>0))throw new Error('底圖位置格式錯誤');
@@ -122,7 +145,7 @@ export function parseBackup(raw) {
   if (!p || p.schema !== 1 || !p.campaign || !Array.isArray(p.products) || !Array.isArray(p.nodes)) throw new Error('不是支援的海報專案備份');
   if (!['name','start','end','stores'].every(k => str(p.campaign[k])) || !['clean','retail','membership','promotion','custom'].includes(p.template)) throw new Error('活動或模板資料格式錯誤');
   if (p.products.length > 100 || p.nodes.length > 100) throw new Error('備份超出 100 個素材或元素的上限');
-  const validDate = d => d === '' || /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d));
+  const validDate = d => d === '' || realDay(d);
   if (!validDate(p.campaign.start) || !validDate(p.campaign.end)) throw new Error('日期格式錯誤');
   const ids = new Set();
   for (const product of p.products) {
@@ -150,16 +173,20 @@ export function parseBackup(raw) {
     if(n.type==='product'&&retailErrors(n).length)throw new Error(retailErrors(n)[0]);
     if(n.cardStyle!==undefined&&!['classic','retail'].includes(n.cardStyle))throw new Error('商品版式無效');
     if(n.priceFontSize !== undefined && (!Number.isFinite(n.priceFontSize) || n.priceFontSize < 1 || n.priceFontSize > 1000)) throw new Error('價格字號錯誤');
+    if(n.brand !== undefined && (typeof n.brand !== 'string' || n.brand.length > 60)) throw new Error('品牌欄位錯誤');
+    if(n.textScaleX !== undefined && (!Number.isFinite(n.textScaleX) || n.textScaleX < .3 || n.textScaleX > 1.5)) throw new Error('文字橫向縮放錯誤');
+    if(n.priceStandard !== undefined){const s=n.priceStandard;if(!s||typeof s!=='object'||!str(s.family,200)||!['average','dollar','decimal','averageLabel'].every(k=>Number.isFinite(s[k])&&s[k]>0&&s[k]<=1000))throw new Error('價格標準規格錯誤');}
     if (!['x','y','w','h','fontSize','shadow'].every(k => Number.isFinite(n[k])) || n.x < -WIDTH || n.y < -HEIGHT || n.x > WIDTH * 2 || n.y > HEIGHT * 2 || n.w < 1 || n.w > 8192 || n.h < 1 || n.h > 8192 || n.fontSize < 1 || n.fontSize > 1000 || n.shadow < 0 || n.shadow > 300 || !/^#[0-9a-f]{6}$/i.test(n.color)) throw new Error('元素樣式或尺寸錯誤');
     if (n.type === 'product' && (!ids.has(n.productId) || !['name','sku','spec','price'].every(k => str(n[k])) || !Number.isInteger(n.quantity) || n.quantity < 1 || n.quantity > 99)) throw new Error('商品欄位錯誤');
     if(n.type==='imageIcon'&&!iconIds.has(n.iconId))throw new Error('找不到標識圖片');
     if (n.type !== 'product' && !str(n.text, 500)) throw new Error('文字欄位錯誤');
     if (n.priceTag !== undefined && (n.type !== 'text' || !validPriceTag(n.priceTag))) throw new Error('價格牌總價或件數錯誤');
+    if(n.origin!==undefined&&(n.type!=='product'||!flagByCode(n.origin)))throw new Error('產地國旗格式錯誤');
     if(n.pictures !== undefined) {
       if(n.type!=='product'||!Array.isArray(n.pictures)||n.pictures.length<1||n.pictures.length>6)throw new Error('商品組合格式錯誤');
       const pictureIds=new Set();
       for(const pic of n.pictures){
-        if(!pic||!str(pic.id,80)||pictureIds.has(pic.id)||!ids.has(pic.productId)||!['x','y','w','h'].every(k=>Number.isFinite(pic[k]))||pic.x<0||pic.y<0||pic.w<.1||pic.h<.1||pic.x+pic.w>1.00001||pic.y+pic.h>1.00001)throw new Error('組內圖片位置或素材錯誤');
+        if(!pic||!str(pic.id,80)||pictureIds.has(pic.id)||!ids.has(pic.productId)||!['x','y','w','h'].every(k=>Number.isFinite(pic[k]))||pic.x<-PICTURE_MAX||pic.y<-PICTURE_MAX||pic.w<.02||pic.h<.02||pic.w>PICTURE_MAX||pic.h>PICTURE_MAX||pic.x+pic.w>PICTURE_MAX+1.00001||pic.y+pic.h>PICTURE_MAX+1.00001||(pic.rotate!==undefined&&![0,90,180,270].includes(pic.rotate)))throw new Error('組內圖片位置或素材錯誤');
         pictureIds.add(pic.id);
       }
     }
@@ -171,14 +198,23 @@ export function parseBackup(raw) {
     if(!asset||!str(asset.id,80)||backgroundIds.has(asset.id)||!str(asset.name,300)||!imageSource(asset.imageUrl))throw new Error('底圖索引格式錯誤');
     backgroundIds.add(asset.id);
   }
-  for(const key of ['retailHeader','retailLogo'])if(p[key]!==undefined&&!imageSource(p[key]))throw new Error('品牌素材格式錯誤');
+  for(const key of ['retailHeader','retailLogo','retailBackground'])if(p[key]!==undefined&&!imageSource(p[key]))throw new Error('品牌素材格式錯誤');
+  const m=p.retailModule;
+  if(m!==undefined&&!(m&&typeof m==='object'&&str(m.id,80)&&str(m.name,60)&&Array.isArray(m.rows)&&m.rows.length>=1&&m.rows.length<=5&&m.rows.every(n=>Number.isInteger(n)&&n>=1&&n<=6)
+    &&Array.isArray(m.heights)&&m.heights.length===m.rows.length&&m.heights.every(Number.isFinite)&&/^#[0-9a-f]{6}$/i.test(m.bg)&&(m.panel==null||/^#[0-9a-f]{6}$/i.test(m.panel))))throw new Error('物料模組格式錯誤');
+  if(p.retailTheme!==undefined&&!RETAIL_THEMES[p.retailTheme]&&!(m&&p.retailTheme===`module:${m.id}`))throw new Error('海報版式無效');
+  if(p.retailRegion!==undefined&&!REGIONS[p.retailRegion])throw new Error('海報地區無效');
+  if(!['retailTerms','posterCode'].every(k=>p[k]===undefined||str(p[k],1200))||(p.retailHeaderCustom!==undefined&&typeof p.retailHeaderCustom!=='boolean'))throw new Error('條款或海報編號格式錯誤');
   if (p.templateImage !== undefined && !imageSource(p.templateImage)) throw new Error('存檔底圖格式錯誤');
+  p.background ??= null;
   if (p.background !== null && !imageSource(p.background)) throw new Error('底圖資料格式錯誤');
   if (p.template === 'custom' && !p.background) throw new Error('缺少自訂底圖');
   restoreTemplateSnapshot(p);
   p.history = []; p.status = 'draft'; p.approvedRevision = null;
   p.reviewedRevision = null; p.step = 1;
-  p.revision = Number.isSafeInteger(p.revision) && p.revision > 0 ? p.revision + 1 : 1;
-  log(p, '匯入備份，需重新校對');
+  // 開啟伺服器任務時沿用版本，才能載入同一版的預覽。手動匯入備份仍建立新修訂。
+  const revision=Number.isSafeInteger(p.revision)&&p.revision>0?p.revision:0;
+  p.revision=fromServer?Math.max(1,revision):revision+1;
+  if(!fromServer)log(p, '匯入備份，需重新校對');
   return p;
 }

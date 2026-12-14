@@ -4,7 +4,7 @@ import path from 'node:path';
 import {webcrypto} from 'node:crypto';
 const root=path.resolve('src'),listeners=new Map(),elements=new Map();
 class Element {
- constructor(key=''){this.key=key;this.style={setProperty(name,value){this[name]=value;}};this.dataset={};this.value='';this.hidden=false;this.checked=false;this.disabled=false;this.width=900;this.height=1280;this.clientWidth=900;this.options=[];this.classList={add(){},remove(){},toggle(){}};}
+ constructor(key=''){this.key=key;this.style={setProperty(name,value){this[name]=value;}};this.dataset={};this.value='';this.hidden=false;this.checked=false;this.disabled=false;this.width=900;this.height=1280;this.clientWidth=900;this.options=[];this.classList={add(){},remove(){},toggle(){},contains(){return false;}};}
  addEventListener(event,handler){listeners.set(`${this.key}:${event}`,handler);}
  insertAdjacentHTML(position,html){this.innerHTML=(this.innerHTML||'')+html;}
  setAttribute(){} removeAttribute(){} append(){} prepend(){} replaceChildren(){} scrollIntoView(){} focus(){}
@@ -13,22 +13,40 @@ class Element {
  closest(){return this;}
 }
 function element(key){if(['#export-mode','#pdf-bleed'].includes(key))throw new Error(`Removed control referenced: ${key}`);if(!elements.has(key))elements.set(key,new Element(key));return elements.get(key);}
-const context=vm.createContext({console,crypto:webcrypto,structuredClone,URL,AbortSignal,TextEncoder,TextDecoder,confirm:()=>true,
+// SMOKE_SEARCH simulates opening the editor from a link such as ?campaign=… (handled during module evaluation).
+const context=vm.createContext({console,crypto:webcrypto,structuredClone,URL,URLSearchParams,AbortSignal,TextEncoder,TextDecoder,confirm:()=>true,
+ location:{search:process.env.SMOKE_SEARCH||'',pathname:'/',hash:''},history:{replaceState(){}},
  document:{querySelector:element,querySelectorAll:()=>[],createElement:tag=>new Element(tag),body:new Element('body'),addEventListener(){}},
  window:{addEventListener(){},posterUser:{username:'test'}},Option:class extends Element{},
  setTimeout:()=>1,clearTimeout(){},setInterval:()=>1,clearInterval(){},requestAnimationFrame:()=>1,fetch:async()=>{throw new Error('Unexpected network during startup');},
 });
+const campaign=new URLSearchParams(context.location.search).get('campaign');
+if(campaign){
+ const version={id:'v1',versionId:'v1',hasPoster:true,revision:7,digest:'d',contentDigest:'reviewed'};
+ context.fetch=async url=>{
+  if(url==='/api/workflow/'+campaign)return Response.json({campaign_id:campaign,code:'QA-1',name:'測試任務',locked:true,status:'final_review',actions:[],version});
+  if(url==='/api/archives?campaign_id='+campaign+'&latest_only=true')return Response.json([version]);
+  if(url==='/api/archives/v1/poster')return new Response('preview',{headers:{'Content-Type':'image/png'}});
+  if(url==='/api/archives/v1/project?refs=1')return Response.json({version,project:{
+   schema:1,canvasSpace:2,campaign:{name:'測試任務',start:'',end:'',stores:''},template:'clean',background:null,
+   products:[],icons:[],nodes:[],revision:7,status:'draft',history:[],
+  }});
+  return Response.json({detail:'not found'},{status:404});
+ };
+}
 const modules=new Map();
 async function moduleAt(filename){
  if(modules.has(filename))return modules.get(filename);
  let source=await fs.readFile(filename,'utf8');
- if(filename.endsWith('/app.js')&&process.env.STARTUP_SOURCE)source=await fs.readFile(process.env.STARTUP_SOURCE,'utf8');
+ // Module identifiers use the platform separator on Windows; match on a POSIX-style key.
+ const key=filename.replace(/\\/g,'/');
+ if(key.endsWith('/app.js')&&process.env.STARTUP_SOURCE)source=await fs.readFile(process.env.STARTUP_SOURCE,'utf8');
  // Replace browser/network boundaries, retaining actual app, UI and rendering logic.
- if(filename.endsWith('/fabric-editor.js'))source='export async function createFabricEditor(){return {update(){},stopDragging(){},setDisplayScale(){},selectedIds(){return [];}};}';
- if(filename.endsWith('/products.js'))source=source.replace('export async function loadProject() {','export async function loadProject() { return null;');
- if(filename.endsWith('/archive.js'))source=source.replace(' const snapshot=structuredClone(project);',' if(globalThis.smokeArchive)return globalThis.smokeArchive(project);\n const snapshot=structuredClone(project);');
- if(filename.endsWith('/catalog.js'))source=source.replace('export async function seedCatalog(project) {','export async function seedCatalog(project) { return 0;');
- if(filename.endsWith('/app.js'))source+='\nexport {project as smokeProject, selected as smokeSelected, renderSteps as smokeRenderSteps,renderArchiveList as smokeArchiveList}; export function smokePreview(){generatedPoster={snapshot:structuredClone(project),revision:project.revision,blob:null};confirmedArchive=null;project.reviewedRevision=null;renderSteps();}';
+ if(key.endsWith('/fabric-editor.js'))source='export async function createFabricEditor(){return {update(){},stopDragging(){},setDisplayScale(){},selectedIds(){return [];}};}';
+ if(key.endsWith('/products.js'))source=source.replace('export async function loadProject() {','export async function loadProject() { return null;');
+ if(key.endsWith('/archive.js'))source=source.replace(' repairPairedPriceBindings(snapshot);',' if(globalThis.smokeArchive)return globalThis.smokeArchive(snapshot);\n repairPairedPriceBindings(snapshot);');
+ if(key.endsWith('/catalog.js'))source=source.replace('export async function seedCatalog(project) {','export async function seedCatalog(project) { return 0;');
+ if(key.endsWith('/app.js'))source+='\nexport {project as smokeProject, selected as smokeSelected, renderSteps as smokeRenderSteps,renderArchiveList as smokeArchiveList}; export function smokePreview(){generatedPoster={snapshot:structuredClone(project),revision:project.revision,blob:null};renderSteps();}';
  const module=new vm.SourceTextModule(source,{context,identifier:filename});modules.set(filename,module);return module;
 }
 const entry=await moduleAt(path.join(root,'app.js'));
@@ -39,6 +57,18 @@ for(const name of ['#batch-cutout:click','#open-poster-auto:click','#pdf-origina
 }
 if(!elements.get('#engine-status')?.textContent?.includes('Fabric'))throw new Error('Editor did not finish initialization');
 console.log('App startup completed; editor and late action handlers are ready.');
+
+if(campaign){
+ const opened=entry.namespace.smokeProject;
+ if(opened.archiveCampaignId!==campaign||opened.revision!==7||!element('#studio-workflow-status').textContent.includes('待最終審批'))
+  throw new Error('Deep link did not load the requested locked poster: '+opened.revision+' '+element('#studio-workflow-status').textContent);
+ await new Promise(resolve=>setImmediate(resolve));
+ if(element('#final-image').hidden||!element('#final-image').src?.startsWith('blob:'))
+  throw new Error('Stored preview did not load');
+ URL.revokeObjectURL(element('#final-image').src);
+ console.log('Loaded requested task version and approval status, including its existing preview');
+ process.exit(0);
+}
 
 // A product chosen on the output screen must open its editable properties.
 const project=entry.namespace.smokeProject;
@@ -53,25 +83,12 @@ if(project.step!==2||entry.namespace.smokeSelected!==node.id)throw new Error('Pr
 if(elements.get('.studio').hidden)throw new Error('Product editor is still hidden');
 console.log('Product review opens the selected product from the output screen.');
 
-// Exercise the actual confirmation handler against a pending server request.
+// Outside a 採購 task there is no confirmation step: a current preview can be downloaded, a stale one cannot.
 project.step=3;entry.namespace.smokePreview();
-const checkbox=element('#review-confirmed');
-if(checkbox.disabled)throw new Error('Current preview cannot be confirmed');
-let finishConfirmation;
-context.smokeArchive=()=>new Promise(resolve=>{finishConfirmation=resolve;});
-checkbox.checked=true;
-const saving=listeners.get('#review-confirmed:change')({target:checkbox});
-if(!checkbox.checked||!checkbox.disabled)throw new Error('Pending confirmation must remain checked and prevent duplicate saves');
-finishConfirmation({revision:project.revision,sequence:1,created_at:new Date().toISOString()});
-await saving;
-if(!checkbox.checked||checkbox.disabled||element('#download-poster').disabled)throw new Error('Confirmed preview should remain checked and enable download');
-entry.namespace.smokePreview();context.smokeArchive=async()=>{throw new Error('Archive unavailable');};
-checkbox.checked=true;await listeners.get('#review-confirmed:change')({target:checkbox});
-if(checkbox.checked||checkbox.disabled)throw new Error('Failed confirmation must allow retry without claiming success');
-if(!element('#output-status').textContent.includes('Archive unavailable'))throw new Error('Save failure must be visible');
+if(element('#download-poster').disabled||element('#download-pdf').disabled)throw new Error('A current preview should be downloadable without a confirmation step');
 project.revision++;entry.namespace.smokeRenderSteps();
-if(!checkbox.disabled)throw new Error('Stale preview cannot be confirmed');
-console.log('Confirmation stays checked during save, enables downloads on success, and permits retry on failure.');
+if(!element('#download-poster').disabled)throw new Error('A stale preview must not be downloadable');
+console.log('Free editing downloads the current preview directly; stale previews are blocked.');
 
 // A failed archive must leave the original project available and release the dialog.
 element('#new-project-template').value='clean';

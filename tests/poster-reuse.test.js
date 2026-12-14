@@ -1,4 +1,4 @@
-import {retailText,region} from '../src/retail.js';
+import {retailText,region,offer,retailErrors} from '../src/retail.js';
 import {imageRegion} from '../src/auto-layout.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -92,7 +92,7 @@ test('price badge is rebuilt with the retail price layout and survives a backup 
  const p=fixture(),n=replacePosterPrice(p,'m',{price:'$36',quantity:2},'#e03c31');
  assert.equal(n.type,'text');assert.deepEqual(n.priceTag,{price:'36',quantity:2});assert.equal(n.text,'$18 平均每件 $36/2件');assert.equal(n.color,'#e03c31');
  const texts=retailText(priceTagNode(n),(t,s)=>String(t).length*s*.6).filter(x=>x.type==='text'&&x.text).map(x=>x.text);
- for(const t of ['$','18','平均','每件','$36/2件'])assert.ok(texts.includes(t),t);
+ for(const t of ['$','18','平均','每件','36/2','件'])assert.ok(texts.includes(t),t);
  assert.ok(retailText(priceTagNode(n),(t,s)=>String(t).length*s*.6).some(x=>x.type==='rect'));
  assert.equal(replacePosterPrice(p,'m',{price:'40',quantity:2}).id,n.id);assert.equal(n.text,'$20 平均每件 $40/2件');
  assert.deepEqual(parseBackup(JSON.stringify(p)).nodes[0].priceTag,{price:'40',quantity:2});
@@ -123,4 +123,81 @@ test('paint masks cover fractional shared edges without modifying stored mask ge
  for(const m of [a,b])for(const key of ['x','y','w','h'])assert.ok(Number.isInteger(m[key]));
  assert.deepEqual(p.posterReuse,stored);
  assert.equal(posterMasks(p)[0].w,333.3);
+});
+test('replacing a paired-price product with a new single product leaves no old second price',()=>{
+ const p=fixture(),n=replacePosterProduct(p,'m','a','product');
+ Object.assign(n,{price:'99',price2:'109',originalPrice2:'120',originalPrice:'110',price2ProductId:'b',brand:'舊品牌',origin:'jp',originName:'日本'});
+ const replaced=replacePosterProduct(p,'m','b','product');replaced.price='22';
+ for(const k of ['price2','originalPrice2','price2ProductId','brand','origin'])assert.equal(k in replaced,false,k);
+ assert.equal(offer(replaced).main,'22');
+ assert.deepEqual(retailErrors({...replaced,cardStyle:'retail'}).filter(e=>/第二件/.test(e)),[]);
+});
+test('a manual font size on a stand-alone price tag sets the price digits',async()=>{
+ const {setFontSize}=await import('../src/font-settings.js');
+ const tag={id:'t',type:'text',x:0,y:0,w:300,h:160,fontSize:20,color:'#e52731',text:'$22',priceTag:{price:'22',quantity:1}};
+ const digits=n=>retailText(priceTagNode(n),(t,s)=>t.length*s*.56).find(p=>p.part==='price'&&p.primary).size;
+ const automatic=digits(tag);
+ const small={...tag},large={...tag};setFontSize(small,'text',20);setFontSize(large,'text',70);
+ assert.equal(digits(small),20);assert.equal(digits(large),70);
+ assert.notEqual(automatic,20,'未手動設定時按價格牌大小自動調整');
+});
+test('replacing two paired pictures with one image clears the second price',()=>{
+ const p=fixture(),n=replacePosterProduct(p,'m','a','product');
+ Object.assign(n,{price:'99',price2:'109',originalPrice2:'120',price2ProductId:'b',quantity:1,groupCodes:['A','B'],
+  pictures:[{id:'x',productId:'a',x:0,y:0,w:1,h:1},{id:'y',productId:'b',x:0,y:0,w:1,h:1}]});
+ const replaced=replacePosterProduct(p,'m','b','image');
+ assert.equal(replaced.pictures.length,1);
+ for(const k of ['price2','originalPrice2','price2ProductId','groupCodes'])assert.equal(k in replaced,false,k);
+ assert.equal(offer(replaced).main,'99');
+});
+test('switching back to a region loads the price saved there, price tags included',async()=>{
+ const {savedPosterPrice}=await import('../src/poster-reuse.js');
+ const p=fixture();
+ p.posterReuse.masks.push({id:'tagA',x:.7,y:.05,w:.2,h:.06,color:'#fff5df'},{id:'tagB',x:.7,y:.5,w:.2,h:.06,color:'#fff5df'});
+ replacePosterPrice(p,'tagA',{price:'74',quantity:2});replacePosterPrice(p,'tagB',{price:'99',quantity:3});
+ assert.deepEqual(savedPosterPrice(p,'tagA'),{price:'74',quantity:2});
+ assert.deepEqual(savedPosterPrice(p,'tagB'),{price:'99',quantity:3});
+ const n=replacePosterProduct(p,'m','a','product');n.price='36';n.quantity=2;
+ assert.deepEqual(savedPosterPrice(p,'m'),{price:'36',quantity:2});
+});
+test('image-only swap keeps an explicitly blank item code even when the new picture has a SKU',async()=>{
+ const {pictureCode}=await import('../src/paired-prices.js');
+ const p=fixture();p.products.push({id:'new',name:'新圖',sku:'NEW123',imageUrl:source});
+ const n=replacePosterProduct(p,'m','a','product');n.sku='';n.pictures=[{id:'p',productId:'a',x:0,y:0,w:1,h:1,code:''}];n.name='原商品';
+ replacePosterProduct(p,'m','new','image');
+ assert.equal(n.name,'原商品');assert.equal(pictureCode(n,n.pictures[0],p.products.find(a=>a.id==='new')),'');
+});
+test('replacing with a new product card drops the old origin and per-product offer fields',()=>{
+ const p=fixture(),n=replacePosterProduct(p,'m','a','product');
+ Object.assign(n,{origin:'FR',originName:'法國',originSuggested:'FR',originSuggestedName:'法國',brand:'舊牌',badge:'新品',originalPrice:'50',price2PictureId:'x',category:'酒',originalStrike:true,priceShape:'arch'});
+ replacePosterProduct(p,'m','b','product');
+ for(const k of ['origin','originName','originSuggested','originSuggestedName','brand','badge','originalPrice','price2PictureId','category'])assert.equal(n[k],undefined,k);
+ assert.equal(n.spec,'85g');assert.equal(n.originalStrike,true);assert.equal(n.priceShape,'arch');   // 版面樣式保留
+});
+test('re-pricing a whole-card region updates the placed product instead of adding a second price tag',async()=>{
+ const {savedPosterPrice}=await import('../src/poster-reuse.js');
+ const p=fixture(),n=replacePosterProduct(p,'m','a','product');n.price='20';
+ assert.deepEqual(savedPosterPrice(p,'m'),{price:'20',quantity:1});
+ assert.equal(replacePosterPrice(p,'m',{price:'35',quantity:1}),n);
+ assert.equal(n.price,'35');assert.equal(p.nodes.length,1);assert.equal(p.posterReuse.masks[0].textNodeId,undefined);
+ assert.deepEqual(savedPosterPrice(p,'m'),{price:'35',quantity:1});
+});
+test('switching to another base image and back restores the masks drawn on the original',async()=>{
+ const {switchPosterReuse}=await import('../src/poster-reuse.js');
+ const p=fixture();p.backgrounds=[{id:'up',name:'舊海報',imageUrl:source}];
+ switchPosterReuse(p,'up',null);p.template='retail';p.background=null;   // 改用預設底圖
+ assert.equal(p.posterReuse,undefined);assert.equal(posterMasks(p).length,0);
+ const restored=parseBackup(JSON.stringify(p));assert.equal(restored.posterReuseStash.up.masks.length,1);   // 暫存隨備份保存
+ switchPosterReuse(p,null,'up');p.template='custom';p.background=source;
+ assert.equal(posterMasks(p).length,1);assert.equal(p.posterReuseStash,undefined);
+ p.posterReuseStash={bad:{masks:[]}};assert.throws(()=>parseBackup(JSON.stringify(p)),/遮蓋/);
+});
+test('re-pricing a two-price card as a multi-buy drops the second price so the backup still loads',()=>{
+ const p=fixture(),n=replacePosterProduct(p,'m','a','product');
+ n.pictures=[{id:'p1',productId:'a',x:0,y:0,w:.5,h:1},{id:'p2',productId:'b',x:.5,y:0,w:.5,h:1}];
+ n.price='20';n.price2='30';n.price2ProductId='b';n.price2PictureId='p2';n.quantity=1;
+ assert.doesNotThrow(()=>parseBackup(JSON.stringify(p)));
+ replacePosterPrice(p,'m',{price:'40',quantity:2});
+ assert.deepEqual([n.price,n.quantity,n.price2],['40',2,undefined]);
+ assert.doesNotThrow(()=>parseBackup(JSON.stringify(p)));
 });

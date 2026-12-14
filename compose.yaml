@@ -7,7 +7,8 @@ services:
       context: .
       dockerfile: Dockerfile
     ports:
-      - "6695:80"
+      # 正式環境 6695；測試環境由 scripts/deploy.sh staging 設為 6696（獨立資料卷、不發電郵）
+      - "${POSTER_PORT:-6695}:80"
     restart: unless-stopped
     depends_on:
       cutout:
@@ -41,7 +42,20 @@ services:
       POSTER_ROLE_CODES_MARKETING: ${POSTER_ROLE_CODES_MARKETING:-poster_marketing}
       POSTER_ROLE_CODES_PURCHASER: ${POSTER_ROLE_CODES_PURCHASER:-poster_purchaser}
       POSTER_ROLE_CODES_VIEWER: ${POSTER_ROLE_CODES_VIEWER:-poster_viewer}
+      POSTER_ROLE_CODES_WAREHOUSE: ${POSTER_ROLE_CODES_WAREHOUSE:-poster_warehouse}
+      # 流程電郵通知（下一步負責人、逾時提醒）；未設定 SMTP_HOST 時不發電郵，只在任務列表顯示。
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_TLS: ${SMTP_TLS:-true}
+      POSTER_BASE_URL: ${POSTER_BASE_URL:-}
       POSTER_CONFIRM_BY_OTHER: ${POSTER_CONFIRM_BY_OTHER:-false}
+      # 採購主管（提交核對結果）及市場部主管（最終確認）：帳號或顯示名稱，多人以逗號分隔。
+      POSTER_PURCHASE_SUPERVISORS: ${POSTER_PURCHASE_SUPERVISORS:-Patrick Chan}
+      POSTER_MARKETING_SUPERVISORS: ${POSTER_MARKETING_SUPERVISORS:-Avis Got}
+      POSTER_LOCK_REMINDER_HOURS: ${POSTER_LOCK_REMINDER_HOURS:-24}
       # 全自動換商品的 AI 視覺模型（Azure OpenAI）；未設定時自動流程照常運作，只略過 AI 檢查與校對。
       AZURE_OPENAI_ENDPOINT: ${AZURE_OPENAI_ENDPOINT:-}
       AZURE_OPENAI_API_KEY: ${AZURE_OPENAI_API_KEY:-}

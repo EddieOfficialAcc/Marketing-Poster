@@ -3,6 +3,7 @@ import {region,cents} from './retail.js';
 import {validPriceTag,priceTagLabel} from './price-tag.js';
 import {productNode,uid} from './model.js';
 import {backgroundBox} from './sizing.js';
+import {pictureCode} from './paired-prices.js';
 
 // Masks use fractions of the original image, independent of movable product layers.
 export function validPosterReuse(value){
@@ -14,6 +15,19 @@ export function posterMasks(project){
  if(project.template!=='custom'||!validPosterReuse(project.posterReuse))return [];
  const p=project.posterReuse,b=backgroundBox(project,p.width,p.height);
  return p.masks.map(m=>({...m,x:b.x+m.x*b.w,y:b.y+m.y*b.h,w:m.w*b.w,h:m.h*b.h}));
+}
+// 切換底圖：遮蓋區按底圖素材 id 暫存（posterReuseStash），切回同一底圖時還原，否則遮蓋消失、舊內容重新露出。
+export function switchPosterReuse(project,fromId,toId){
+ const stash={...(project.posterReuseStash||{})};
+ if(fromId&&validPosterReuse(project.posterReuse))stash[fromId]=project.posterReuse;
+ delete project.posterReuse;
+ if(toId&&validPosterReuse(stash[toId]))project.posterReuse=stash[toId];
+ delete stash[toId];
+ const kept=Object.entries(stash).filter(([,v])=>validPosterReuse(v)).slice(-20);   // 最多 20 個底圖（與底圖素材庫上限相同）
+ if(kept.length)project.posterReuseStash=Object.fromEntries(kept);else delete project.posterReuseStash;
+}
+export function validPosterReuseStash(value){
+ return value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).length<=20&&Object.entries(value).every(([k,v])=>k.length<=200&&validPosterReuse(v));
 }
 // Round only the paint geometry outward. Stored masks and selection coordinates
 // remain exact; adjacent fractional rectangles must not expose the old poster.
@@ -37,7 +51,13 @@ export function replacePosterProduct(project,maskId,assetId,mode='image'){
  if(!existing){const candidates=project.nodes.filter(n=>n.type==='product').map(n=>{const b=imageRegion(n);return {n,score:overlapRatio(box,{x:n.x+b.x,y:n.y+b.y,w:b.w,h:b.h})};}).filter(v=>v.score>.65).sort((a,b)=>b.score-a.score);existing=candidates[0]?.n;}
  if(existing&&mode==='image'){
   if(existing.locked)throw new Error('請先解除此商品鎖定');
-  existing.productId=asset.id;existing.pictures=[{id:uid(),productId:asset.id,x:0,y:0,w:1,h:1}];existing.shadow=0;
+  // 只換圖片：付印貨號保持這張卡片原來的商品（新圖的 SKU 不取代）。
+  const main=(existing.pictures||[]).find(p=>p.productId===existing.productId)||existing.pictures?.[0]||{productId:existing.productId};
+  const keep=pictureCode(existing,main,project.products.find(p=>p.id===main.productId));
+  // 原本明確無貨號（''）而新圖有 SKU：亦記為空字串，否則付印貨號會改用新圖 SKU（名稱仍是原商品）。
+  existing.productId=asset.id;existing.pictures=[{id:uid(),productId:asset.id,x:0,y:0,w:1,h:1,...(keep||asset.sku?{code:keep}:{})}];existing.shadow=0;
+  // 只剩一張圖：第二件獨立售價及組合編號不再適用（否則仍顯示 $99–109 且無法通過校驗）。
+  for(const k of ['price2','originalPrice2','price2ProductId','price2PictureId','groupCodes'])delete existing[k];
   if(existing.pdfOcr)existing.pdfReview=false;mask.nodeId=existing.id;return existing;
  }
  if(existing){
@@ -46,7 +66,10 @@ export function replacePosterProduct(project,maskId,assetId,mode='image'){
   Object.assign(existing,{productId:asset.id,name:asset.name,sku:asset.sku||'',spec:asset.spec||'',price:'',quantity:1,shadow:0});
   if(existing.pdfOcr)existing.pdfReview=false;
   existing.pictures=[{id:uid(),productId:asset.id,x:0,y:0,w:1,h:1}];
-  for(const k of ['originalPrice','originalPriceMax','importedOffer','badge'])delete existing[k];
+  // 換成新商品：清除舊商品的全部價錢（含第二件獨立售價）、組合、品牌、產地（含活動表建議產地，否則最終 Excel 仍印舊產地）、
+  // 品類及圖片擺法，避免殘留顯示及校驗失敗。卡片樣式（字號、價牌形狀、刪除線、平均價取整等）屬版面設定，保留。
+  for(const k of ['originalPrice','originalPriceMax','importedOffer','badge','price2','originalPrice2','price2ProductId','price2PictureId','groupCodes',
+   'brand','origin','originName','originSuggested','originSuggestedName','category','pictureLayout','pictureLayoutChosen','pictureOrderChosen'])delete existing[k];
   return existing;
  }
  if(project.nodes.length>=100)throw new Error('最多 100 個元素');
@@ -85,6 +108,23 @@ function overlapRatio(a,b){
  return area/Math.max(1,Math.max(a.w*a.h,b.w*b.h));
 }
 // 價格牌：框住已有商品的價格欄時直接改該商品；否則建立（或更新）沿用商品卡價格排版的價格牌。
+// 區域已保存的價格（與 replacePosterPrice 寫入的位置相同）：價格牌 → 放入的商品 → 價格區重疊的商品；沒有則 null。
+export function savedPosterPrice(project,maskId){
+ const mask=project.posterReuse?.masks.find(m=>m.id===maskId),box=posterMasks(project).find(m=>m.id===maskId);
+ if(!mask||!box)return null;
+ const tag=project.nodes.find(n=>n.id===mask.textNodeId&&n.type==='text'&&n.priceTag);
+ if(tag)return {price:tag.priceTag.price,quantity:tag.priceTag.quantity};
+ const placed=project.nodes.find(n=>n.id===mask.nodeId&&n.type==='product'&&!n.imageOnly&&n.price);
+ if(placed)return {price:placed.price,quantity:placed.quantity};
+ const covered=project.nodes.find(n=>{if(n.type!=='product'||n.imageOnly||!n.price)return false;const b=region(n,'price');return overlapRatio(box,{x:n.x+b.x,y:n.y+b.y,w:b.w,h:b.h})>=.5;});
+ return covered?{price:covered.price,quantity:covered.quantity}:null;
+}
+// 價格牌是一個總價／件數：寫入商品卡時兩件各自售價不再適用（否則留下第二件售價，多件價又要求件數為 1，存檔無法還原）。
+function setTagPrice(n,value){
+ n.price=value.price;n.quantity=value.quantity;if(n.pdfOcr)n.pdfReview=false;
+ for(const k of ['price2','originalPrice2','price2ProductId','price2PictureId'])delete n[k];
+ return n;
+}
 export function replacePosterPrice(project,maskId,tag,color=null){
  const mask=project.posterReuse?.masks.find(m=>m.id===maskId),box=posterMasks(project).find(m=>m.id===maskId);
  if(!mask||!box)throw new Error('請先框選舊價格牌');
@@ -93,11 +133,14 @@ export function replacePosterPrice(project,maskId,tag,color=null){
  value.price=String(cents(value.price)/100);
  const linked=project.nodes.find(n=>n.id===mask.textNodeId&&n.type==='text');
  if(linked){if(linked.locked)throw new Error('請先解除文字鎖定');Object.assign(linked,{priceTag:value,text:priceTagLabel(value)});if(/^#[0-9a-f]{6}$/i.test(color||''))linked.color=color;return linked;}
+ // 區域已放入商品卡（整張卡框選，價格欄只佔一小部分）：直接改該商品價格，與 savedPosterPrice 讀取的位置一致，不另加價格牌。
+ const placed=project.nodes.find(n=>n.id===mask.nodeId&&n.type==='product'&&!n.imageOnly);
+ if(placed){if(placed.locked)throw new Error('請先解除此商品鎖定');return setTagPrice(placed,value);}
  for(const n of project.nodes){
   if(n.type!=='product'||n.imageOnly)continue;
   const b=region(n,'price');if(overlapRatio(box,{x:n.x+b.x,y:n.y+b.y,w:b.w,h:b.h})<.5)continue;
   if(n.locked)throw new Error('請先解除此商品鎖定');
-  n.price=value.price;n.quantity=value.quantity;if(n.pdfOcr)n.pdfReview=false;return n;
+  return setTagPrice(n,value);
  }
  if(project.nodes.length>=100)throw new Error('最多 100 個元素');
  const node={id:uid(),type:'text',text:priceTagLabel(value),priceTag:value,x:box.x,y:box.y,w:Math.max(8,box.w),h:Math.max(8,box.h),fontSize:Math.max(1,Math.min(1000,box.h*.2)),color:/^#[0-9a-f]{6}$/i.test(color||'')?color:'#f11926',shadow:0,autoFit:true};

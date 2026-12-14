@@ -30,6 +30,19 @@ docker compose up -d --build
 docker compose down
 ```
 
+## 部署前檢查、測試環境與版本號
+
+```sh
+PYTHON=python3.11 scripts/check.sh      # 前端／後端單元測試＋瀏覽器端到端測試（本機 Chrome），全部通過才部署
+scripts/deploy.sh staging               # 測試環境：http://伺服器:6696，獨立資料卷，不發電郵
+scripts/deploy.sh production            # 正式環境：6695（須輸入 yes 確認）
+python3 scripts/version.py http://192.168.101.249:6695   # 核對伺服器跑的版本與本機程式是否相同
+```
+
+- 版本號：前端 `/version.json`、後端 `/api/health` 的 `version`（程式內容的雜湊）；頁面上滑鼠停在帳號名稱可見。
+- 頁面錯誤（含上次頁面崩潰）自動回報到伺服器，管理員開啟 `/api/client-errors` 查看。
+- 流程規則見 `docs/流程說明.md`：修改流程先改文件、確認後再改程式。
+
 ## 不使用 Docker
 
 Node.js 22、Python 3.11（與 Docker 一致）。安裝固定 Fabric.js 依賴後，postinstall 會複製瀏覽器模組到 vendor 目錄：

@@ -16,7 +16,9 @@ def authenticated_client(app):
 class IsolatedAuthTest(unittest.TestCase):
     def setUp(self):
         self.auth_dir = tempfile.TemporaryDirectory()
-        self.auth_env = patch.dict(os.environ, {'POSTER_DATA_DIR': self.auth_dir.name, 'ADMIN_USERNAME': 'admin', 'ADMIN_PASSWORD': PASSWORD})
+        self.auth_env = patch.dict(os.environ, {'POSTER_DATA_DIR': self.auth_dir.name, 'ADMIN_USERNAME': 'admin', 'ADMIN_PASSWORD': PASSWORD,
+                                                  # 測試帳號：boss＝採購主管，checker＝市場部主管
+                                                  'POSTER_PURCHASE_SUPERVISORS': 'boss', 'POSTER_MARKETING_SUPERVISORS': 'checker'})
         self.auth_env.start()
         self.addCleanup(self.auth_dir.cleanup)
         self.addCleanup(self.auth_env.stop)

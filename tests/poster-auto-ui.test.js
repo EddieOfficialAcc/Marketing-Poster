@@ -35,3 +35,57 @@ test('generation does not rebuild selected rows; errors stay beside retry and su
   await $('[data-auto-apply]').onclick();assert.equal(calls,2);assert.equal(closed,true);assert.equal($('[data-auto-preview]').hidden,true);
  }finally{for(const [key,value] of Object.entries(original)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
 });
+
+function autoDialog(t,options={}){
+ const original={document:globalThis.document,fetch:globalThis.fetch,Option:globalThis.Option};
+ t.after(()=>Object.assign(globalThis,original));
+ const elements=new Map();
+ const get=key=>{
+  if(!elements.has(key))elements.set(key,{files:[],options:[],selectedOptions:[],value:'',dataset:{},hidden:true,
+   addEventListener(){},replaceChildren(...values){this.options=values;},scrollIntoView(){}});
+  return elements.get(key);
+ };
+ const dialog={querySelector:get,addEventListener(){},showModal(){this.shown=true;}};
+ globalThis.document={createElement:()=>dialog,body:{append(){}}};
+ globalThis.Option=class{constructor(text,value){this.text=text;this.value=value;this.dataset={};}};
+ globalThis.fetch=async()=>Response.json({});
+ const project={products:[]};
+ const ui=installPosterAuto({getProject:()=>project,savedPosters:{list:async()=>[]},productOptions:()=>'',toast(){},...options});
+ return {ui,get,dialog};
+}
+
+test('an earlier task sheet response cannot overwrite the later dialog',async t=>{
+ let resolve,owner={};
+ const {ui,get}=autoDialog(t,{getProject:()=>owner,taskSheet:()=>new Promise(done=>{resolve=done;})});
+ const first=ui.open(),finishFirst=resolve;
+ owner={};const second=ui.open();
+ resolve({name:'new.csv'});await second;
+ finishFirst({name:'old.csv'});await first;
+ assert.equal(get('[data-auto-task-name]').textContent,'new.csv');
+});
+
+test('a slower PDF page count is ignored after the user picks another file',async t=>{
+ const {get}=autoDialog(t);
+ let resolve;
+ globalThis.fetch=()=>new Promise(done=>{resolve=done;});
+ const input=get('[data-auto-pdf]');
+ input.files=[{name:'old.pdf'}];const pending=input.onchange({target:input});
+ input.files=[{name:'new.png'}];await input.onchange({target:input});
+ resolve(Response.json({pages:5}));await pending;
+ assert.equal(get('[data-auto-page]').disabled,true);
+ assert.equal(get('[data-auto-page]').options.length,1);
+});
+
+test('changing the source while analysis runs invalidates its preview',async t=>{
+ const {get}=autoDialog(t);
+ const sheet=get('[data-auto-sheet]');
+ sheet.files=[{name:'old.csv'}];get('[data-auto-pdf]').files=[{name:'a.jpg'}];
+ let finish;
+ globalThis.fetch=async url=>url.includes('import-campaign')?new Promise(done=>{finish=done;}):Response.json({version:1,slots:[]});
+ const pending=get('[data-auto-run]').onclick();
+ sheet.files=[{name:'other.csv'}];sheet.onchange?.();
+ finish(Response.json({rows:[{name:'sample',libraryProducts:[{id:'a'}]}]}));
+ await pending;
+ assert.equal(get('[data-auto-preview]').hidden,true);
+ assert.match(get('[data-auto-status]').textContent,/重新分析/);
+});

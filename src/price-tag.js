@@ -10,5 +10,7 @@ export function priceTagLabel(tag){
 // 轉成只有價格區域的零售商品節點，交給 retailText 產生與商品卡一致的圖元。
 export function priceTagNode(n){
  const empty={x:0,y:0,w:.001,h:.001};
- return {id:n.id,type:'product',cardStyle:'retail',x:n.x,y:n.y,w:n.w,h:n.h,fontSize:n.fontSize,color:n.color,name:'',spec:'',originalPrice:'',price:n.priceTag.price,quantity:n.priceTag.quantity,regions:{price:{x:0,y:0,w:1,h:1},name:empty,spec:empty,original:empty}};
+ // 手動設定字號（會關閉自動縮字）時按此字號顯示價錢；否則按價格牌大小自動調整。
+ const manual=n.autoFit===false&&Number.isFinite(n.fontSize)?{priceFontSize:n.fontSize,priceAutoFit:false}:{};
+ return {id:n.id,type:'product',cardStyle:'retail',x:n.x,y:n.y,w:n.w,h:n.h,fontSize:n.fontSize,color:n.color,name:'',spec:'',originalPrice:'',price:n.priceTag.price,quantity:n.priceTag.quantity,...manual,regions:{price:{x:0,y:0,w:1,h:1},name:empty,spec:empty,original:empty}};
 }

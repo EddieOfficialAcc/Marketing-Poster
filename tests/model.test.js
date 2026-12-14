@@ -65,3 +65,14 @@ test('decimal sizes are not merged when searching products',()=>{
   assert.notEqual(index.resolve('1.5L').status,'matched');
   assert.equal(index.resolve('礦泉水 15L').status,'matched');
 });
+
+test('server snapshots keep the preview revision while backup imports create a new revision',()=>{
+ const project=ready();project.revision=7;delete project.background;
+ const snapshot=JSON.stringify(project);
+ const loaded=parseBackup(snapshot,{fromServer:true});
+ assert.equal(loaded.revision,7);
+ assert.equal(loaded.background,null);
+ assert.equal(parseBackup(snapshot).revision,8);
+ project.template='custom';
+ assert.throws(()=>parseBackup(JSON.stringify(project),{fromServer:true}),/缺少自訂底圖/);
+});

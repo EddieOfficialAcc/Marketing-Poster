@@ -1,13 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {sizeInfo,resizeProject,backgroundBox,displaySize,upgradeCanvasCoordinates} from '../src/sizing.js';
+import {sizeInfo,exportInfo,resizeProject,backgroundBox,displaySize,upgradeCanvasCoordinates} from '../src/sizing.js';
 import {defaultProject,productNode,arrange,validate,parseBackup} from '../src/model.js';
 import {withDpi} from '../src/png.js';
 test('legacy and mm pages convert to exact output pixels',()=>{
  assert.equal(sizeInfo({}).height,2560);
  assert.deepEqual([sizeInfo({page:{width:210,height:297,unit:'mm',dpi:300}}).width,sizeInfo({page:{width:210,height:297,unit:'mm',dpi:300}}).height],[2480,3508]);
  assert.equal(sizeInfo({page:{width:435,height:620,unit:'mm',dpi:300}}).height,7323);
- assert.throws(()=>sizeInfo({page:{width:9000,height:9000,unit:'px',dpi:300}}));
+ assert.throws(()=>sizeInfo({page:{width:12000,height:12000,unit:'px',dpi:300}}));   // 超過 1 億像素
+ assert.equal(sizeInfo({page:{width:600,height:900,unit:'mm',dpi:300}}).height,10630);   // 印刷級物料
 });
 test('page resize preserves image ratio and explicit layout fits nodes within bounds',()=>{
  const p=defaultProject();p.nodes=[productNode({id:'a',name:'米'})];const ratio=p.nodes[0].w/p.nodes[0].h;
@@ -62,4 +63,18 @@ test('legacy projects upgrade without changing rendered product pixels',()=>{
  const pixels=p.nodes[0].w*sizeInfo(p).scale;
  upgradeCanvasCoordinates(p);assert.ok(Math.abs(p.nodes[0].w*sizeInfo(p).scale-pixels)<1e-8);
  const once=structuredClone(p);upgradeCanvasCoordinates(p);assert.deepEqual(p,once);
+});
+test('HD export multiplies pixels and DPI but keeps layout and paper size',()=>{
+ const base=sizeInfo({}),hd=exportInfo({},2);
+ assert.deepEqual([hd.width,hd.height,hd.dpi,hd.w,hd.h],[3600,5120,300,base.w,base.h]);
+ assert.equal(hd.scale,base.scale*2);assert.equal(hd.width/hd.dpi,base.width/base.dpi);
+ const a3=exportInfo({page:{width:297,height:420,unit:'mm',dpi:300}},3);
+ assert.ok(a3.width<=16384&&a3.height<=16384&&a3.width*a3.height<=100000000&&a3.factor<3&&a3.factor>=1);
+ assert.equal(exportInfo({},0).factor,1);
+});
+test('a capped high-quality export never rounds past one hundred million pixels',async()=>{
+ const {exportInfo,MAX_PIXELS}=await import('../src/sizing.js');
+ const e=exportInfo({page:{width:4000,height:5656,unit:'px',dpi:300},canvasSpace:2},3);
+ assert.ok(e.width*e.height<=MAX_PIXELS,`${e.width}×${e.height}`);
+ assert.deepEqual([e.width,e.height],[8409,11891]);
 });

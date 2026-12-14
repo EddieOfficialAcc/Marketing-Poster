@@ -1,10 +1,11 @@
+import {productNameText} from './brands.js';
 import {separateImageFromText} from './product-layout.js';
-import {attachCampaignPictures} from './campaign-import.js';
+import {attachCampaignPictures,originOf} from './campaign-import.js';
 // 全自動換商品：舊海報的商品格按閱讀順序（左上到右下）逐一換成活動表的商品。
 // 位置與文字樣式來自舊海報分析；名稱、規格、價格只取自活動表，AI 只判斷哪些格是商品及校對成品。
 import {uid,productNode} from './model.js';
 import {sizeInfo} from './sizing.js';
-import {retailFonts,offer,originalLabel} from './retail.js';
+import {retailFonts,offer,originalLabel,wrapLines} from './retail.js';
 
 const median=values=>{const list=values.filter(Number.isFinite).sort((a,b)=>a-b);return list.length?list[list.length>>1]:NaN;};
 
@@ -136,14 +137,12 @@ function priceLayout([x,y,w,h],quantity,[cx,cy,cw,ch]){
  return [x,top,Math.min(w*1.08,cx+cw-x),Math.min(size/.85,cy+ch-top)];
 }
 
-// 與 retailText 相同的逐字換行，用來決定名稱佔幾行。
+// 與 retailText 相同的換行（數字與單位、英文單詞不拆開），用來決定名稱佔幾行。
 function lineCount(value,width,size,family,measure){
- let count=0;
- for(const line of String(value).split('\n')){let row='',rows=1;for(const ch of line){if(row&&measure(row+ch,size,family,400)>width){rows++;row='';}row+=ch;}count+=rows;}
- return count;
+ return wrapLines(value,width,size,family,400,measure).length;
 }
 
-export function applyAutoReplace(project,analysis,plan,measure,filename=''){
+export function applyAutoReplace(project,analysis,plan,measure,filename='',columns=[]){
  const {w:W,h:H}=sizeInfo(project),sx=W/analysis.pageWidth,sy=H/analysis.pageHeight,style=plan.style;
  if(project.posterReuse.masks.length+plan.masks.flat().length>100)throw new Error('遮蓋區將超過 100 個');
  const placed=plan.pairs.filter(p=>p.row);
@@ -156,8 +155,10 @@ export function applyAutoReplace(project,analysis,plan,measure,filename=''){
   // 保持在畫布內：格子貼齊頁邊時，換算成畫布座標可能因浮點誤差超出一點點。
   const [x,y,w,h]=slot.box,cell={x:Math.max(0,x*sx),y:Math.max(0,y*sy)};cell.w=Math.min(w*sx,W-cell.x);cell.h=Math.min(h*sy,H-cell.y);
   Object.assign(n,cell,{name:row.name,sku:row.sku||asset.sku||'',spec:row.spec||'',price:row.price,quantity:row.quantity,cardStyle:'retail',shadow:0,averageRounding:row.averageRounding||'tenth',
-   originalPrice:row.originalPrice||'',originalStrike:row.originalStrike??true,importedOffer:{filename,row:row.row,price:row.price,price2:row.price2,quantity:row.quantity},autoReplace:{slot:slot.id}});
+   originalPrice:row.originalPrice||'',originalStrike:row.originalStrike??!columns.includes('originalStrike'),importedOffer:{filename,row:row.row,price:row.price,price2:row.price2,quantity:row.quantity},autoReplace:{slot:slot.id}});
   for(const key of ['price2','originalPrice2','originalPriceMax','badge'])if(row[key]!==undefined)n[key]=row[key];
+  // 與一般匯入相同：品牌、產地國旗及品類（酒類／油類須標示產地）。
+  Object.assign(n,originOf(row),row.brand?{brand:row.brand}:{},row.category?{category:row.category}:{});
   const rel=(bx,by,bw,bh)=>{const r={x:(bx*sx-cell.x)/cell.w,y:(by*sy-cell.y)/cell.h,w:bw*sx/cell.w,h:bh*sy/cell.h};
    r.x=Math.min(.99,Math.max(0,r.x));r.y=Math.min(.99,Math.max(0,r.y));r.w=Math.max(.01,Math.min(1-r.x,r.w));r.h=Math.max(.01,Math.min(1-r.y,r.h));return r;};
   const [ix,iy,iw,ih]=slot.imageBox,[tx,ty,tw,th]=slot.textBox,ns=slot.nameStyle&&!slot.nameStyle.error?slot.nameStyle:{};
@@ -170,7 +171,8 @@ export function applyAutoReplace(project,analysis,plan,measure,filename=''){
   const lineHeight=(plan.single&&Number.isFinite(ns.lineHeight)?ns.lineHeight:style.lineHeight);
   let lines;
   for(let attempt=0;attempt<12;attempt++){
-   lines=[['name',Math.max(1,lineCount(row.name,width,size,family,measure))],...(row.spec?[['spec',1]]:[]),...(row.originalPrice?[['original',1]]:[])];
+   // 品牌在名稱上方獨佔一行
+   lines=[['name',Math.max(1,lineCount(productNameText(row),width,size,family,measure))],...(row.spec?[['spec',1]]:[]),...(row.originalPrice?[['original',1]]:[])];
    if(lines.reduce((sum,[,count])=>sum+count,0)*size*lineHeight/sy<=bottomLimit-top)break;
    size*=.92;
   }
@@ -187,7 +189,7 @@ export function applyAutoReplace(project,analysis,plan,measure,filename=''){
   const text={size,color:style.color,lineHeight,font:'poster',autoFit:true,...(style.bold?{bold:true}:{})};
   n.textStyles={name:{...text},spec:{...text},original:{...text}};n.fontSize=size;
   separateImageFromText(n,measure);
-  attachCampaignPictures(n,row,project.products);
+  attachCampaignPictures(n,row,project.products,columns);
   nodes.push(n);
  }
  const first=placed.find(p=>p.row.campaign)?.row||placed[0].row;
@@ -203,7 +205,7 @@ export function applyAutoReplace(project,analysis,plan,measure,filename=''){
 export function reviewPayload(project,image){
  const {w:W,h:H}=sizeInfo(project);
  const slots=project.nodes.filter(n=>n.type==='product'&&!n.imageOnly).map((n,i)=>{const o=offer(n);
-  return {id:i+1,nodeId:n.id,box:[n.x/W,n.y/H,n.w/W,n.h/H],expected:{name:n.name,spec:n.spec||'',price:`$${o.main}`,...(o.bundle?{bundle:o.bundle,averageLabel:'平均每件'}:{}),...(n.originalPrice?{original:originalLabel(n),originalStruck:n.originalStrike!==false}:{})}};});
+  return {id:i+1,nodeId:n.id,box:[n.x/W,n.y/H,n.w/W,n.h/H],expected:{name:n.name,...(n.brand?{brand:n.brand}:{}),...(n.originName?{origin:n.originName}:{}),spec:n.spec||'',price:`$${o.main}`,...(o.bundle?{bundle:o.bundle,averageLabel:'平均每件'}:{}),...(n.originalPrice?{original:originalLabel(n),originalStruck:!!n.originalStrike}:{})}};});
  return {image,slots};
 }
 
@@ -217,7 +219,8 @@ export function rowErrors(row){
  if(row.originalPrice&&(!money.test(String(row.originalPrice))||Number(row.originalPrice)<=0))errors.push('原價須為正數，最多兩位小數');
  if(row.price2&&(row.code3||row.code4))errors.push('三至四件商品只支援共用優惠，請清除第二件獨立售價');
  if(row.price2&&(!money.test(String(row.price2))||Number(row.price2)<=0||!row.code2||row.quantity!==1))errors.push('第二件獨立售價須為正數、填 code2，件數須為 1');
- if(row.originalPrice2&&(!row.price2||!money.test(String(row.originalPrice2))||Number(row.originalPrice2)<=0))errors.push('第二件原價無效');
+ if(row.originalPriceMax&&(!money.test(String(row.originalPriceMax))||!row.originalPrice||Number(row.originalPriceMax)<Number(row.originalPrice)))errors.push('原價上限須為有效金額，且不可小於原價');
+ if(row.originalPrice2&&(!row.price2||!row.originalPrice||!money.test(String(row.originalPrice2))||Number(row.originalPrice2)<=0))errors.push('第二件原價無效');
  if(!row.assetId)errors.push('請選擇商品圖片');
  for(const i of [2,3,4])if(row['code'+i]&&!row[i===2?'companion':'companion'+i]?.assetId)errors.push(`請選擇第${i}件商品圖片`);
  return errors;

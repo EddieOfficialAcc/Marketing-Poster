@@ -621,7 +621,7 @@ def blank_analysis(image, scale, use_ai=True):
 
 REVIEW_PROMPT = '''You are proof-reading a generated retail promotional poster (Hong Kong supermarket, Traditional Chinese) before printing.
 Blue numbered boxes mark product cells. EXPECTED below is the approved data for each cell; it is the source of truth.
-For each cell compare what is printed with EXPECTED: product name, specification, the main price, the bundle line such as "$36/2件", and the struck-through original price.
+For each cell compare what is printed with EXPECTED: brand, product name, specification, the main price, the bundle line such as "$36/2件", the struck-through original price, and the country-of-origin flag when "origin" is given.
 Also report visual problems: text cut off or overflowing, text overlapping the product photo or another cell, missing or wrong product photo (photo clearly not matching the name), leftover old text or old prices.
 Design elements of the poster template that are not part of EXPECTED are intentional and are not issues: e.g. a "+" before the price on buy-one-redeem (一買即換) posters, tags such as 新 or 一買即換, terms, logos and decorations.
 Do not invent problems; if a cell is fine, return ok true with no issues. Write issues in Traditional Chinese.
@@ -653,16 +653,20 @@ def review_poster(payload):
         raise HTTPException(422, '校對資料格式錯誤') from exc
     data = vision_llm.ask_json(REVIEW_PROMPT.format(expected=json.dumps(expected, ensure_ascii=False, indent=1)),
                                [vision_llm.image_part(_numbered(image, boxes, 2000, (0, 90, 220)), 'image/jpeg')])
-    known = {n for n, _ in boxes}
-    results = []
+    known = [n for n, _ in boxes]
+    found = {}
     for item in data.get('slots', []) if isinstance(data.get('slots'), list) else []:
         try:
             number = int(item.get('id'))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, AttributeError):
             continue
-        if number in known:
+        if number in known and number not in found:
             issues = [str(i)[:200] for i in item.get('issues', []) if str(i).strip()][:6] if isinstance(item.get('issues'), list) else []
-            results.append({'id': number, 'ok': bool(item.get('ok')) and not issues, 'issues': issues})
+            # 只有明確的 true 才算通過（bool("false") 是 True，不可直接轉換）。
+            ok = item.get('ok') is True or (isinstance(item.get('ok'), str) and item['ok'].strip().lower() == 'true')
+            found[number] = {'id': number, 'ok': ok and not issues, 'issues': issues}
+    # 每一格都要有結果：AI 沒有回覆的格不可當作通過。
+    results = [found.get(n) or {'id': n, 'ok': False, 'issues': ['AI 沒有回覆這一格的校對結果，請人手核對']} for n in known]
     general = [str(i)[:200] for i in data.get('general', []) if str(i).strip()][:6] if isinstance(data.get('general'), list) else []
     return {'deployment': vision_llm.settings()['deployment'], 'slots': results, 'general': general}
 

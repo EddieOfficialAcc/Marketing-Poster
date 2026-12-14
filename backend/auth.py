@@ -44,13 +44,18 @@ def database():
           CREATE TABLE IF NOT EXISTS known_users (username TEXT PRIMARY KEY, name TEXT NOT NULL, roles TEXT NOT NULL, last_login REAL NOT NULL, codes TEXT NOT NULL DEFAULT '[]');
           CREATE TABLE IF NOT EXISTS attempts (address TEXT PRIMARY KEY, failures INTEGER NOT NULL, started REAL NOT NULL);
           CREATE TABLE IF NOT EXISTS role_grants (role TEXT NOT NULL, code TEXT NOT NULL, PRIMARY KEY(role, code));
+          CREATE TABLE IF NOT EXISTS local_accounts (username TEXT PRIMARY KEY, name TEXT NOT NULL, salt TEXT NOT NULL,
+            password_hash TEXT NOT NULL, roles TEXT NOT NULL, created_at REAL NOT NULL);
         ''')
         columns = {row[1] for row in db.execute('PRAGMA table_info(sessions)')}
         for column, kind in (('name', "TEXT NOT NULL DEFAULT ''"), ('roles', "TEXT NOT NULL DEFAULT '[\"admin\"]'")):
             if column not in columns:
                 db.execute(f'ALTER TABLE sessions ADD COLUMN {column} {kind}')
-        if 'codes' not in {row[1] for row in db.execute('PRAGMA table_info(known_users)')}:
+        known_columns = {row[1] for row in db.execute('PRAGMA table_info(known_users)')}
+        if 'codes' not in known_columns:
             db.execute("ALTER TABLE known_users ADD COLUMN codes TEXT NOT NULL DEFAULT '[]'")
+        if 'email' not in known_columns:
+            db.execute("ALTER TABLE known_users ADD COLUMN email TEXT NOT NULL DEFAULT ''")
         if not db.execute('SELECT 1 FROM administrator').fetchone():
             password = os.environ.get('ADMIN_PASSWORD', '')
             username = os.environ.get('ADMIN_USERNAME', 'admin')
@@ -82,15 +87,18 @@ def sync_admin():
         db.execute('INSERT INTO administrator VALUES(?,?,?)', (username, salt, password_hash(password, salt)))
 
 
-# Roles and what they may do. 採購 submit activity sheets; 市場部 edit, check and confirm posters.
+# Roles and what they may do. 採購 submit activity sheets and review posters; 市場部 design them;
+# 倉務 (LOG) and 市場部 export approved posters for printing.
 ROLE_PERMISSIONS = {
-    'admin': {'view', 'submit', 'edit', 'confirm', 'admin'},
-    'marketing': {'view', 'edit', 'confirm'},
+    'admin': {'view', 'submit', 'edit', 'confirm', 'print', 'admin'},
+    'marketing': {'view', 'edit', 'confirm', 'print'},
     'purchaser': {'view', 'submit'},
+    'warehouse': {'view', 'print'},
     'viewer': {'view'},
 }
-ROLE_NAMES = {'admin': '管理員', 'marketing': '市場部', 'purchaser': '採購', 'viewer': '只讀'}
-DEFAULT_CODES = {'admin': 'poster_admin', 'marketing': 'poster_marketing', 'purchaser': 'poster_purchaser', 'viewer': 'poster_viewer'}
+ROLE_NAMES = {'admin': '管理員', 'marketing': '市場部', 'purchaser': '採購', 'warehouse': '倉務', 'viewer': '只讀'}
+DEFAULT_CODES = {'admin': 'poster_admin', 'marketing': 'poster_marketing', 'purchaser': 'poster_purchaser',
+                 'warehouse': 'poster_warehouse', 'viewer': 'poster_viewer'}
 
 
 def role_codes():
@@ -146,7 +154,7 @@ def identity(token):
 
 
 def intranet_login(identifier, password):
-    """Sign in through the intranet: returns (canonical username, display name, permission codes), or None if refused.
+    """Sign in through the intranet: returns (canonical username, display name, permission codes, email), or None if refused.
 
     POST {INTRANET_AUTH_URL}/api/auth/local gives a JWT; /api/users/me with that JWT gives the
     active content_permissions. The JWT is used for these two calls only and never stored.
@@ -183,7 +191,8 @@ def intranet_login(identifier, password):
     name = me.get('displayName') or me.get('name') or user.get('displayName') or me.get('username') or user.get('username') or identifier
     # The intranet accepts an email or any letter case as identifier; keep one identity per account.
     username = me.get('username') or user.get('username') or identifier
-    return str(username)[:80], str(name)[:80], permission_codes(me)
+    email = me.get('email') or user.get('email') or ''
+    return str(username)[:80], str(name)[:80], permission_codes(me), str(email)[:200]
 
 
 def permission_codes(profile):
@@ -210,6 +219,9 @@ def required_permission(method, path):
         return 'admin'
     if path.startswith('/api/workflow'):
         return None  # the workflow API checks per action (submit, edit, confirm, admin)
+    # 保存存檔及上傳圖片：市場部，或採購在核對期間（在處理函式內檢查）。
+    if method == 'POST' and path in ('/api/archives', '/api/archives/incremental') or path.startswith('/api/archive-assets'):
+        return None
     if path.startswith(('/api/archives', '/api/archive-assets', '/api/cutout-jobs', '/api/poster-auto', '/api/poster-pdf',
                         '/api/import-campaign', '/api/remove-background')):
         return 'edit'
@@ -247,19 +259,21 @@ async def protect(request, call_next):
         except HTTPException as exc:
             return JSONResponse({'detail': exc.detail}, status_code=exc.status_code, headers={'Cache-Control': 'no-store'})
     response = await call_next(request)
-    if request.url.path.startswith('/api/'):
+    # Content-addressed images (archive assets) opt into long-lived private caching; everything else is no-store.
+    if request.url.path.startswith('/api/') and 'immutable' not in response.headers.get('Cache-Control', ''):
         response.headers['Cache-Control'] = 'no-store'
     return response
 
 
-def remember_user(db, username, name, roles, codes, seen_at):
-    db.execute('INSERT INTO known_users(username,name,roles,last_login,codes) VALUES(?,?,?,?,?) ON CONFLICT(username) DO UPDATE SET '
-               'name=excluded.name, roles=excluded.roles, last_login=excluded.last_login, codes=excluded.codes',
-               (username, name, json.dumps(roles), seen_at, json.dumps(list(codes))))
+def remember_user(db, username, name, roles, codes, seen_at, email=''):
+    db.execute('INSERT INTO known_users(username,name,roles,last_login,codes,email) VALUES(?,?,?,?,?,?) ON CONFLICT(username) DO UPDATE SET '
+               "name=excluded.name, roles=excluded.roles, last_login=excluded.last_login, codes=excluded.codes, "
+               "email=CASE WHEN excluded.email<>'' THEN excluded.email ELSE known_users.email END",
+               (username, name, json.dumps(roles), seen_at, json.dumps(list(codes)), email))
 
 
 def authenticate(username, password, address):
-    """Local administrator first (break-glass account), otherwise the intranet account."""
+    """Local administrator first (break-glass account), then local test accounts (local_accounts.py), otherwise the intranet account."""
     now = time.time()
     with database() as db:
         db.execute('DELETE FROM attempts WHERE started<?', (now-900,))
@@ -269,24 +283,29 @@ def authenticate(username, password, address):
         # Count the attempt before checking the password, so parallel guesses cannot all pass the limit.
         db.execute('INSERT INTO attempts VALUES(?,1,?) ON CONFLICT(address) DO UPDATE SET failures=failures+1, started=CASE WHEN failures+1>=5 THEN excluded.started ELSE started END', (address, now))
         row = db.execute('SELECT * FROM administrator WHERE username=?', (username,)).fetchone()
+        local = None if row else db.execute('SELECT * FROM local_accounts WHERE username=?', (username,)).fetchone()
     user = None
     intranet = None
     if row:
         if hmac.compare_digest(password_hash(password, row['salt']), row['password_hash']):
             user = (username, username, ['admin'])
+    elif local:
+        if hmac.compare_digest(password_hash(password, local['salt']), local['password_hash']):
+            user = (local['username'], local['name'], [r for r in json.loads(local['roles']) if r in ROLE_PERMISSIONS])
     else:
         password_hash(password, '00'*16)  # same cost as a local check, so timing reveals nothing
         intranet = intranet_login(username, password)
         if intranet:
-            username, name, codes = intranet
+            username, name, codes, *_ = intranet
             roles = roles_from_codes(codes)
             if roles:
                 user = (username, name, roles)
     with database() as db:
+        email = intranet[3] if intranet and len(intranet) > 3 else ''
         if intranet and not user:
-            username, name, codes = intranet
+            username, name, codes, *_ = intranet
             db.execute('DELETE FROM attempts WHERE address=?', (address,))
-            remember_user(db, username, name, [], codes, now)
+            remember_user(db, username, name, [], codes, now, email)
             return None, 403, None
         if not user:
             return None, 401, None  # already counted above
@@ -296,7 +315,7 @@ def authenticate(username, password, address):
         db.execute('INSERT INTO sessions(digest,username,expires,name,roles) VALUES(?,?,?,?,?)',
                    (hashlib.sha256(token.encode()).hexdigest(), user[0], now+TTL, user[1], json.dumps(user[2])))
         # Remembered for assignment lists and audit display; no password or token is kept.
-        remember_user(db, user[0], user[1], user[2], intranet[2] if intranet else [], now)
+        remember_user(db, user[0], user[1], user[2], intranet[2] if intranet else [], now, email)
         return token, 200, describe(*user)
 
 
@@ -332,8 +351,9 @@ def me(request: Request):
 
 @router.get('/users')
 def users(request: Request):
-    """People who have signed in, for choosing a marketing assignee."""
-    require(request, 'edit', '只有市場部可以查看同事名單')
+    """People who have signed in, for choosing a marketing assignee or a final approver."""
+    if not {'edit', 'submit'} & set(request.state.user['permissions']):
+        raise HTTPException(403, '沒有權限查看同事名單')
     with database() as db:
         return [{'username': r['username'], 'name': r['name'], 'roles': json.loads(r['roles'])}
                 for r in db.execute('SELECT * FROM known_users ORDER BY name')]

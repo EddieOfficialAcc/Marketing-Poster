@@ -57,3 +57,15 @@ test('save without successful load refuses to replace existing draft',async()=>{
  await assert.rejects(a.saveProject({name:'replace'}),/尚未成功讀取/);
  assert.equal(db.records.get('current').name,'keep');
 });
+
+test('a failed draft save rejects with a real error, never null (callers read error.code)',async()=>{
+ // 部分瀏覽器出錯時 tx.error 為 null：曾令「無法開啟流程項目：Cannot read properties of null (reading 'code')」。
+ const failing={transaction(){const tx={error:null,objectStore(){return {get(){const request={};queueMicrotask(()=>{request.result=0;request.onsuccess?.();queueMicrotask(()=>tx.onerror?.());});return request;},put(){}};}};return tx;}};
+ const page=tab(failing);
+ const loaded=tab(database({}));await loaded.loadProject();   // 先成功讀取一次（saveProject 需要已讀取草稿）
+ page.loadProject=loaded.loadProject;
+ vm.runInContext('draftRevision=0',page);
+ const error=await page.saveProject({schema:1}).then(()=>null,e=>e);
+ assert.ok(error instanceof Error||typeof error?.message==='string');
+ assert.ok(error.message);
+});

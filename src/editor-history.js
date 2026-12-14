@@ -1,4 +1,6 @@
+// Project data is plain JSON. Copy mutable containers and share immutable image strings.
 const copy=value=>Array.isArray(value)?value.map(copy):value&&typeof value==='object'?Object.fromEntries(Object.entries(value).map(([key,item])=>[key,copy(item)])):value;
+export {copy as copyProject};
 // Immutable snapshots share image strings; limit the undo stack to 30 edits.
 export class EditorHistory {
  constructor(limit=30){this.limit=limit;this.reset({});}

@@ -34,6 +34,17 @@ export function installPosterAuto({getProject,savedPosters,provider,productOptio
  document.body.append(dialog);
  const $=selector=>dialog.querySelector(selector);
  let state=null,busy=false,aiAvailable=false,cutouts=[],taskFile=null;
+ let opening=0,sourceVersion=0,dialogOwner=null;
+ function invalidateAnalysis(){
+  sourceVersion++;state=null;
+  $('[data-auto-rows]').replaceChildren();
+  $('[data-auto-preview]').hidden=true;
+  $('[data-auto-after]').hidden=true;
+  $('[data-auto-apply]').disabled=true;
+  status('請按「開始分析」重新分析目前檔案');
+ }
+ $('[data-auto-sheet]').onchange=invalidateAnalysis;
+ $('[data-auto-page]').onchange=invalidateAnalysis;
  const status=text=>{$('[data-auto-status]').textContent=text;$('[data-auto-apply-status]').textContent=text;};
  const applyLabel=()=>inTask()?'產生海報（更新此任務）':'產生海報（建立新項目）';
  function generationBusy(value){
@@ -47,7 +58,7 @@ export function installPosterAuto({getProject,savedPosters,provider,productOptio
   $('[data-auto-task-sheet]').hidden=!taskFile;$('[data-auto-sheet-pick]').hidden=!!taskFile;
   if(taskFile)$('[data-auto-task-name]').textContent=taskFile.name;
  }
- $('[data-auto-other-sheet]').onclick=()=>{if(busy)return;taskFile=null;showTaskSheet();};
+ $('[data-auto-other-sheet]').onclick=()=>{if(busy)return;taskFile=null;invalidateAnalysis();showTaskSheet();};
  function generationError(message){
   status(message);toast(message);$('[data-auto-apply-status]').scrollIntoView({block:'nearest'});
  }
@@ -62,19 +73,29 @@ export function installPosterAuto({getProject,savedPosters,provider,productOptio
 
  const isPdf=file=>file.type==='application/pdf'||/\.pdf$/i.test(file.name);
  $('[data-close]').onclick=()=>{if(!busy)dialog.close();};
+ dialog.addEventListener('close',()=>{
+  if(dialog.open)return;
+  state=null;taskFile=null;
+  $('[data-auto-rows]').replaceChildren();
+ });
  dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault();});
  $('[data-auto-pdf]').onchange=async e=>{
+  invalidateAnalysis();
   const file=e.target.files[0],select=$('[data-auto-page]');select.replaceChildren(new Option('第 1 頁','1'));select.disabled=true;if(!file||!isPdf(file))return;
   try{const {pages}=await api('/api/poster-pdf/info',{method:'POST',headers:{'Content-Type':'application/pdf'},body:file},'PDF 讀取失敗');
+   if(e.target.files[0]!==file)return;
    if(Number.isInteger(pages)&&pages>1){select.replaceChildren(...Array.from({length:Math.min(pages,200)},(_,i)=>new Option(`第 ${i+1} 頁 / 共 ${pages} 頁`,String(i+1))));select.disabled=false;}}
-  catch(error){status(error.message);}
+  catch(error){if(e.target.files[0]===file)status(error.message);}
  };
 
  const fields=[['name','textarea'],['spec','text'],['price','decimal'],['quantity','number'],['originalPrice','decimal']];
  function field(row,i,[key,type]){
   const value=esc(row[key]??''),attrs=`data-field="${key}" data-i="${i}" aria-label="第 ${i+1} 格 ${key}"`;
-  if(key==='price'&&row.price2)return `<label>第一件<input ${attrs} inputmode="decimal" value="${value}" style="width:6em"></label><label>第二件<input data-field="price2" data-i="${i}" aria-label="第二件售價" inputmode="decimal" value="${esc(row.price2)}" style="width:6em"></label>`;
-  if(key==='originalPrice'&&row.originalPrice2)return `<label>第一件<input ${attrs} inputmode="decimal" value="${value}" style="width:6em"></label><label>第二件<input data-field="originalPrice2" data-i="${i}" aria-label="第二件原價" inputmode="decimal" value="${esc(row.originalPrice2)}" style="width:6em"></label>`;
+  if(key==='price'&&row.price2!==undefined)return `<label>第一件<input ${attrs} inputmode="decimal" value="${value}" style="width:6em"></label><label>第二件<input data-field="price2" data-i="${i}" aria-label="第二件售價" inputmode="decimal" value="${esc(row.price2)}" style="width:6em"></label>`;
+  if(key==='originalPrice'&&(row.originalPriceMax!==undefined||row.originalPrice2!==undefined)){
+   const extra=(field,label)=>row[field]===undefined?'':`<label>${label}<input data-field="${field}" data-i="${i}" aria-label="第 ${i+1} 格${label}" inputmode="decimal" value="${esc(row[field])}" style="width:6em"></label>`;
+   return `<label>${row.originalPrice2!==undefined?'第一件':'下限'}<input ${attrs} inputmode="decimal" value="${value}" style="width:6em"></label>`+extra('originalPrice2','第二件原價')+extra('originalPriceMax','原價上限');
+  }
   if(type==='textarea')return `<textarea ${attrs} rows="2" maxlength="100">${value}</textarea>`;
   if(type==='number')return `<input ${attrs} type="number" min="1" max="99" step="1" value="${value}" style="width:4em">`;
   return `<input ${attrs} type="text" ${type==='decimal'?'inputmode="decimal" style="width:6em"':'maxlength="100"'} value="${value}">`;
@@ -90,7 +111,7 @@ export function installPosterAuto({getProject,savedPosters,provider,productOptio
  function secondImage(row,i){
   return [2,3,4].filter(number=>row['code'+number]).map(number=>{
   const second=row[number===2?'companion':'companion'+number]||{},asset=[...(second.libraryProducts||[]),...getProject().products].find(p=>p.id===second.assetId);
-  return `<div class="paired-image"><strong>第${number}件 · ${esc(row['code'+number])}</strong><select data-auto-asset="${i}" data-auto-second="${number}" aria-label="第 ${i+1} 格第二件圖片">${productOptions(second.assetId,second.libraryProducts||[],true)}</select>${asset?`<img src="${esc(asset.imageUrl)}" alt="${esc(asset.name)}" style="max-width:64px;max-height:64px;object-fit:contain">`:'<small>請選擇第二件商品圖片</small>'}</div>`;
+  return `<div class="paired-image"><strong>第${number}件 · ${esc(row['code'+number])}</strong><select data-auto-asset="${i}" data-auto-second="${number}" aria-label="第 ${i+1} 格第${'二三四'[number-2]}件圖片">${productOptions(second.assetId,second.libraryProducts||[],true)}</select>${asset?`<img src="${esc(asset.imageUrl)}" alt="${esc(asset.name)}" style="max-width:64px;max-height:64px;object-fit:contain">`:`<small>請選擇第${'二三四'[number-2]}件商品圖片</small>`}</div>`;
  }).join('');
  }
  function render(){
@@ -121,28 +142,35 @@ export function installPosterAuto({getProject,savedPosters,provider,productOptio
   const option=$('[data-auto-saved]').selectedOptions[0];$('[data-auto-upload]').hidden=!!savedId();
   $('[data-auto-saved-hint]').textContent=!savedId()?'':option?.dataset.pdf==='1'?'沿用上傳時保存的原始 PDF 與頁碼，可偵測舊商品格。':'圖片：舊海報會從價格牌偵測商品格（含單品 POP），空白底圖會自動找商品區；PDF 的識別最準確。';
  }
- $('[data-auto-saved]').onchange=sourceHint;
+ $('[data-auto-saved]').onchange=()=>{invalidateAnalysis();sourceHint();};
  $('[data-auto-run]').onclick=async()=>{
   if(busy)return;const sheet=taskFile||$('[data-auto-sheet]').files[0];
-  let current=null;
-  try{current=savedId()?await savedPosters.get(savedId()):null;}catch(error){return status(error.message);}
-  let pdf=current?current.file:$('[data-auto-pdf]').files[0];
-  if(!pdf||!sheet)return status(current?'請選擇活動表':'請選擇舊海報（或空白底圖）及活動表');
-  const page=current?.kind==='pdf'?current.page:Number($('[data-auto-page]').value)||1;
-  const kind=sheet.name.split('.').at(-1).toLowerCase();if(!['xlsx','csv'].includes(kind))return status('活動表請使用 .xlsx 或 UTF-8 .csv');
+  const owner=getProject(),version=sourceVersion,id=savedId();
+  if(dialogOwner&&!dialogOwner.has(owner))return status('已切換項目，請重新開啟自動換商品');
+  const checkSource=()=>{
+   if(getProject()!==owner||sourceVersion!==version)throw new Error('項目或來源檔案已變更，請重新分析');
+  };
   state=null;busy=true;$('[data-auto-run]').disabled=true;$('[data-auto-preview]').hidden=true;$('[data-auto-after]').hidden=true;
   try{
+   const current=id?await savedPosters.get(id):null;
+   checkSource();
+   const pdf=current?current.file:$('[data-auto-pdf]').files[0];
+   if(!pdf||!sheet)return status(current?'請選擇活動表':'請選擇舊海報（或空白底圖）及活動表');
+   const page=current?.kind==='pdf'?current.page:Number($('[data-auto-page]').value)||1;
+   const kind=sheet.name.split('.').at(-1).toLowerCase();if(!['xlsx','csv'].includes(kind))return status('活動表請使用 .xlsx 或 UTF-8 .csv');
    status('正在讀取活動表、查詢 POS 並匹配圖片；首次使用需建立共享圖片索引…');
    const data=await api(`/api/import-campaign?kind=${kind}&limit=${MAX_PRODUCTS}`,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:sheet},'活動表解析失敗');
+   checkSource();
    if(data.errors?.length)throw new Error(`活動表有錯誤：${data.errors.slice(0,3).map(e=>typeof e==='string'?e:`第 ${e.row} 行 ${e.message||''}`).join('；')}`);
    if(!data.rows?.length)throw new Error('活動表沒有商品');
-   status('正在按商品編號匹配素材庫圖片…');const rows=await matchCampaign(data.rows,provider);
+   status('正在按商品編號匹配素材庫圖片…');const rows=await matchCampaign(data.rows,provider);checkSource();
    status(`正在分析舊海報（商品格、文字樣式${aiAvailable?'、AI 確認':''}），約需 30–90 秒…`);
    const analysis=isPdf(pdf)
     ?await api(`/api/poster-auto/analyze?page=${page}&ai=${aiAvailable?1:0}`,{method:'POST',headers:{'Content-Type':'application/pdf'},body:pdf,signal:requestSignal(300000)},'舊海報分析失敗')
     :await api(`/api/poster-auto/analyze-image?ai=${aiAvailable?1:0}`,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:pdf,signal:requestSignal(180000)},'底圖分析失敗');
+   checkSource();
    const first=rows[0]||{};
-   state={analysis,importWarnings:data.warnings||[],rows:rows.map(r=>({...r})),campaign:{campaign:first.campaign,start:first.start,end:first.end,stores:first.stores},pdfName:pdf.name,sheetName:sheet.name,owner:getProject()};
+   state={analysis,columns:data.columns||[],importWarnings:data.warnings||[],rows:rows.map(r=>({...r})),campaign:{campaign:first.campaign,start:first.start,end:first.end,stores:first.stores},pdfName:pdf.name,sheetName:sheet.name,taskFile,owner};
    status(`分析完成：活動表 ${rows.length} 件商品。可直接修改或刪除商品，核對圖片後產生海報。`);
    $('[data-auto-preview]').hidden=false;
   }catch(error){status(error.name==='TimeoutError'?'分析超時，請將所需頁面另存為較小的 PDF 後重試':error.message);}
@@ -157,7 +185,7 @@ export function installPosterAuto({getProject,savedPosters,provider,productOptio
    status('正在建立新項目並套用商品…');
    $('[data-auto-apply-status]').scrollIntoView({block:'nearest'});
    const bad=state.rows.findIndex(r=>rowErrors(r).length);if(bad>=0)throw new Error(`第 ${bad+1} 格：${errorText(state.rows[bad])}`);
-   const nodes=await createProject(state.analysis,autoPlan(state.analysis,state.rows),{pdfName:state.pdfName,sheetName:state.sheetName,onProgress:status});
+   const nodes=await createProject(state.analysis,autoPlan(state.analysis,state.rows),{pdfName:state.pdfName,sheetName:state.sheetName,columns:state.columns,taskFile:state.taskFile,onProgress:status});
    const products=getProject().products;
    cutouts=nodes.flatMap(n=>{const a=products.find(p=>p.id===n.productId);return a&&a.source!=='cutout'?[{assetId:a.id,nodeId:n.id}]:[];});
    $('[data-auto-preview]').hidden=true;$('[data-auto-after]').hidden=false;$('[data-auto-review-result]').replaceChildren();
@@ -191,16 +219,29 @@ export function installPosterAuto({getProject,savedPosters,provider,productOptio
  };
 
  $('[data-auto-review]').onclick=()=>reviewCurrent($('[data-auto-review-result]'));
- return {review:reviewCurrent,async open(){
-  if(busy)return;status('');checkAi();
+ return {review:reviewCurrent,async open({source=''}={}){
+  if(busy)return;
+  const ticket=++opening,owner=getProject();
+  const active=()=>ticket===opening&&owner===getProject();
+  if(!dialogOwner?.has(owner)){
+   $('[data-auto-sheet]').value='';$('[data-auto-pdf]').value='';
+   $('[data-auto-page]').replaceChildren(new Option('第 1 頁','1'));$('[data-auto-page]').disabled=true;
+  }
+  dialogOwner=new WeakSet([owner]);invalidateAnalysis();status('');checkAi();
   // 在採購任務內開啟：直接帶入該任務的活動表，市場部不必另行下載再上傳。
-  try{taskFile=await taskSheet();}catch{taskFile=null;}
+  let file=null;
+  try{file=await taskSheet();}catch(error){if(active())status(error.message);}
+  if(!active())return;
+  taskFile=file;
   showTaskSheet();$('[data-auto-apply]').textContent=applyLabel();
   // 已保存的底圖都可直接選用（預設目前項目的底圖），不必再上傳。
-  const saved=await savedPosters.list();
+  let saved;
+  try{saved=await savedPosters.list();}catch(error){if(active())toast(error.message);return;}
+  if(!active())return;
   $('[data-auto-saved]').replaceChildren(...saved.map(s=>new Option(`${s.name}${s.pdf?'（舊海報 PDF）':'（圖片）'}${s.current?'・目前項目':''}`,s.id,false,s.current)),new Option('上傳新檔案…',''));
   [...$('[data-auto-saved]').options].forEach((o,i)=>{if(saved[i]?.pdf)o.dataset.pdf='1';});
   if(!saved.some(s=>s.current))$('[data-auto-saved]').value=saved.find(s=>s.pdf)?.id||'';
+  if(source&&saved.some(s=>s.id===source))$('[data-auto-saved]').value=source;   // 任務指定的物料（海報模板）
   $('[data-auto-source]').hidden=!saved.length;sourceHint();dialog.showModal();
  }};
 }

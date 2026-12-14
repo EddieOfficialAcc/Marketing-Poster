@@ -87,7 +87,7 @@ test('applied products carry only sheet data, sit in the old cells and keep the 
  assert.ok(region(n,'spec').y>=name.y+name.h-1);assert.ok(region(n,'original').y>region(n,'spec').y);
  const price=region(n,'price');assert.ok(Math.abs(price.x-165*k)<.01&&Math.abs(price.y-288*k)<.01);
  const texts=retailText(n,measure).filter(x=>x.type==='text').map(x=>x.text);
- for(const t of ['新商品0','200克','$22','18','$36/2件'])assert.ok(texts.includes(t),t);
+ for(const t of ['新商品0','200克','$22','18','36/2','件'])assert.ok(texts.includes(t),t);
  assert.equal(nodes[1].regions.spec,undefined);assert.equal(nodes[1].regions.original,undefined);
  const restored=parseBackup(JSON.stringify(p));assert.equal(restored.nodes.length,5);assert.equal(restored.posterReuse.masks.length,5);
 });
@@ -201,4 +201,45 @@ test('a cell reaching the page edge stays inside the canvas despite floating-poi
  const nodes=applyAutoReplace(p,a,autoPlan(a,five(row(0))),measure);
  assert.deepEqual(validate(p).errors.filter(e=>e.includes('超出畫布')),[]);
  assert.ok(nodes.every(n=>n.x+n.w<=1409&&n.y+n.h<=2000));
+});
+
+test('auto replacement and backup retain the imported code even when artwork is reused',async()=>{
+ const {pictureCode}=await import('../src/paired-prices.js');
+ const {pictures}=await import('../src/composition.js');
+ for(const [sku,columns,expected] of [['0007',['sku'],'0007'],['',['sku'],''],['',[],'A']]){
+  const p=project(),a=analysis();
+  applyAutoReplace(p,a,autoPlan(a,five(row(0,{sku}))),measure,'sale.csv',columns);
+  const restored=parseBackup(JSON.stringify(p)),n=restored.nodes[0];
+  assert.equal(n.sku,expected);
+  assert.equal(pictureCode(n,pictures(n)[0],restored.products[0]),expected);
+ }
+});
+
+test('auto editor rejects original price edits which could not be archived',()=>{
+ const pair={quantity:1,price2:'29',originalPrice2:'39',code2:'S2',companion:{assetId:'b'}};
+ assert.deepEqual(rowErrors(row(0,pair)),[]);
+ assert.ok(rowErrors(row(0,{...pair,originalPrice:''})).length);
+ for(const originalPriceMax of ['21','0','oops','29.333']){
+  assert.ok(rowErrors(row(0,{originalPriceMax})).length);
+ }
+ assert.deepEqual(rowErrors(row(0,{originalPriceMax:'23'})),[]);
+});
+
+test('replacement prints the supplied brand once, including after restoring the project',()=>{
+ for(const name of ['咖啡','ABC 咖啡','abc咖啡']){
+  const p=project(),a=analysis();
+  applyAutoReplace(p,a,autoPlan(a,five(row(0,{name,brand:'ABC'}))),measure);
+  const n=parseBackup(JSON.stringify(p)).nodes[0];
+  assert.deepEqual(retailText(n,measure).filter(t=>t.type==='text'&&t.part==='name').map(t=>t.text),['ABC','咖啡']);
+ }
+});
+
+test('replacement and visual review respect a blank strike column',()=>{
+ for(const columns of [[],['originalStrike']]){
+  const p=project(),a=analysis(),[n]=applyAutoReplace(p,a,autoPlan(a,five(row(0))),measure,'sale.csv',columns);
+  assert.equal(n.originalStrike,!columns.length);
+  assert.equal(reviewPayload(p,source).slots[0].expected.originalStruck,n.originalStrike);
+  delete n.originalStrike;
+  assert.equal(reviewPayload(p,source).slots[0].expected.originalStruck,false);
+ }
 });

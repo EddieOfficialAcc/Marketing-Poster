@@ -47,3 +47,19 @@ test('photo area is shortened above imported name without altering prices or nam
  assert.deepEqual(n.regions.name,name);assert.equal(n.price,price);
  assert.equal(separateImageFromText(n,measure),false);
 });
+
+test('A2 standard spacing (designer line height under 1.15) is not reported as overlapping text',async()=>{
+ const {overlappingText}=await import('../src/product-layout.js');
+ const {newProject}=await import('../src/new-project.js');
+ const {applyCampaign}=await import('../src/campaign-import.js');
+ const {arrange,defaultProject}=await import('../src/model.js');
+ const png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+ const project=newProject(defaultProject(),{template:'retail',theme:'a2'});
+ const rows=Array.from({length:15},(_,i)=>({row:i+2,name:`冠蘭山紅酒${i}`,brand:'奔富',sku:`W${i}`,spec:'750ml（各款）',price:'155',quantity:2,originalPrice:'90',
+  campaign:'CNY',start:'2027-01-22',end:'2027-02-11',stores:'全線分店',assetId:`a${i}`}));
+ project.products=rows.map((r,i)=>({id:`a${i}`,name:r.name,sku:r.sku,spec:r.spec,imageUrl:png}));
+ applyCampaign(project,rows,'x.csv',[]);arrange(project);
+ const nodes=project.nodes.filter(n=>n.type==='product');
+ assert.ok(nodes.every(n=>(n.textStyles?.name?.lineHeight||1.15)<1.15),'A2 標準規格行距小於 1.15');
+ assert.deepEqual(nodes.filter(n=>overlappingText(n,measure).length).map(n=>n.name),[]);
+});

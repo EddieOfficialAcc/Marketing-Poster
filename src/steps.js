@@ -3,7 +3,7 @@ import { validate } from './model.js';
 export const steps = [
   { title: '活動資料', hint: '上傳底圖後先填寫活動名稱、日期及門店，再進入加商品。' },
   { title: '加商品', hint: '選商品、填價格；需要兩件展示時點擊「加一張」，再選並排或前後錯落。' },
-  { title: '確認下載', hint: '先查看海報與檢查結果，確認內容後下載。' },
+  { title: '預覽提交', hint: '生成海報預覽並查看檢查結果；採購任務提交採購審核，自由編輯可直接下載。' },
 ];
 export function stepIssues(project, step) {
   if(step===1){
@@ -16,7 +16,7 @@ export function stepIssues(project, step) {
     return issues;
   }
   if(step===2)return (project.nodes.some(n=>n.type==='product')||(project.template==='custom'&&project.background&&project.posterReuse&&project.nodes.length))?validate(project).errors:['請至少加入一件商品'];
-  if(step===3)return [...validate(project).errors,...(project.reviewedRevision===project.revision?[]:['請確認已校對本版本的海報內容'])];
+  if(step===3)return validate(project).errors;
   return [];
 }
 export function firstIncomplete(project, target) {

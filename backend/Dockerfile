@@ -4,8 +4,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 popple
     && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
-COPY app.py product_library.py ./
-COPY pdf_rebuild.py poster_pdf.py poster_auto.py vision_llm.py workflow.py auth.py campaign_template.py campaigns.py archives.py cutout_jobs.py model_cache.py ./
+# 全部程式模組（測試由 .dockerignore 排除）：新增模組不用再逐一列出，免得映像缺檔而啟動失敗。
+COPY *.py ./
 ENV U2NET_HOME=/models OMP_NUM_THREADS=2 POSTER_DATA_DIR=/data
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
