@@ -335,14 +335,19 @@ body.review-mode .studio{grid-template-columns:minmax(400px,1fr) 340px}
 .studio-workflow-actions #studio-review-reject{background:#fff;border-color:#fff;color:#c0392b}
 .studio-workflow-actions #studio-review-submit:disabled{opacity:.55}
 .wf-due-head{display:flex;align-items:center;gap:12px}.wf-due-head h2{margin:0 0 6px}.wf-due .text-button.danger{order:2}
-.wf-purge{display:flex;align-items:center;gap:10px;margin-left:auto}.wf-purge-pick{margin:0 6px 0 0;vertical-align:middle}
+.wf-purge{display:flex;align-items:center;gap:10px;margin-left:auto}
+.wf-purge .inline-check{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;cursor:pointer}
+.wf-purge .inline-check input,.wf-purge-pick{width:16px;height:16px;padding:0}
+.wf-purge .inline-check input{margin:0}.wf-purge-pick{margin:0 6px 0 0;vertical-align:middle}
+.wf-table tbody td:first-child{white-space:nowrap}
 .wf-danger-btn{border:1px solid #c0392b;background:#fff;color:#c0392b;border-radius:8px;padding:6px 14px;font-weight:700;cursor:pointer}.wf-danger-btn:disabled{opacity:.45;cursor:default}
 .wf-due-head .text-button.danger{border:1px solid #c0392b;border-radius:8px;padding:4px 12px;font-weight:700;background:#fff}
 /* 每輪確認進度（任務列表、詳情） */
 .wf-progress{display:flex;flex-direction:column;gap:3px;font-size:12px;min-width:150px}.wf-progress>small{color:#7c887f}
-.wf-stage{display:flex;flex-wrap:wrap;gap:4px;align-items:baseline}.wf-stage small{color:#7c887f;flex-basis:100%;padding-left:16px}
+.wf-stage,.wf-buyers summary{display:grid;grid-template-columns:12px minmax(0,1fr);column-gap:4px;align-items:baseline;padding-left:12px}
+.wf-stage small,.wf-buyers summary small{grid-column:2;color:#7c887f}.wf-table .wf-progress small{margin-top:0}
 .wf-stage-now{font-weight:700;color:#1f5638}.wf-pending{color:#b9c2bb}
-.wf-buyers summary{cursor:pointer;color:inherit;font-weight:inherit}.wf-buyers[open]>summary{margin-bottom:4px}.wf-buyers.wf-stage-now summary{color:#1f5638;font-weight:700}.wf-buyers summary small{display:block;color:#7c887f;padding-left:16px}.wf-buyers ul{list-style:none;margin:4px 0 2px;padding:0 0 0 12px;max-height:180px;overflow:auto}.wf-buyers li small{color:#7c887f}
+.wf-buyers summary{position:relative;cursor:pointer;color:inherit;font-weight:inherit;list-style:none}.wf-buyers summary::-webkit-details-marker{display:none}.wf-buyers summary::before{content:'▸';position:absolute;left:0;top:0}.wf-buyers[open]>summary::before{content:'▾'}.wf-buyers[open]>summary{margin-bottom:4px}.wf-buyers.wf-stage-now summary{color:#1f5638;font-weight:700}.wf-buyers ul{list-style:none;margin:4px 0 2px;padding:0 0 0 12px;max-height:180px;overflow:auto}.wf-buyers li small{color:#7c887f}
 .wf-col-steps .wf-confirm{margin-top:6px}
 .wf-detail-progress{margin:6px 0 10px;padding:8px 10px;border:1px solid #e6ebe7;border-radius:8px;background:#fbfcfb}
 /* 編輯頁左下：修改記錄 */
