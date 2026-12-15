@@ -33,7 +33,7 @@ import {sizeInfo,exportInfo,resizeProject,backgroundBox,upgradeCanvasCoordinates
 import { archiveVersion, listArchives, getArchive, getArchiveDetails, deleteArchiveVersion, deleteCampaign, waitForArchive, setArchiveBase, archiveBase, archiveSaving, setArchiveContent, archiveContent } from './archive.js';
 import { matchCampaign, applyCampaign, snapshotCampaignImages } from './campaign-import.js';
 import { createFabricEditor } from './fabric-editor.js';
-import { steps, stepIssues, firstIncomplete } from './steps.js';
+import { steps, stepIssues, firstIncomplete, nextAction } from './steps.js';
 import { uid, defaultProject, touch, log, validate, transition, productNode, arrange, textEntries, priceLabel, parseBackup, restoreProject } from './model.js';
 import { moveProductTo, moveLayer, productOrder, attachFollowers, moveFollowers } from './product-order.js';
 import { reviewProductPanel, reviewSummary, commentPins } from './review-mode.js';
@@ -343,6 +343,29 @@ function downloadReady(){
   if(!generatedPoster||generatedPoster.revision!==project.revision||firstIncomplete(project,4))return false;
   return !taskMode()||canDownloadDraft()||workflowItem.status==='approved';
 }
+function renderNextAction(){
+  const guide=$('#next-action-guide'),task=taskMode();
+  guide.hidden=project.step!==2||!canEditPosters()||taskLocked()||lockedByOther();
+  if(guide.hidden)return;
+  const action=nextAction(project,{task,needsSheet:task&&sheetNeedsImport(workflowItem)});
+  const choices={
+    sheet:['匯入採購活動表','確認商品資料和圖片後，才會加入海報。','匯入活動表'],
+    'task-details':['活動資料需要確認','請返回任務列表，聯絡採購更正活動表。','返回任務列表'],
+    'campaign-name':['填寫活動名稱','輸入名稱，方便日後尋找這張海報。','填寫活動名稱'],
+    'start-date':['填寫活動日期','先填開始日期，再填結束日期。','填寫開始日期'],
+    'end-date':['填寫活動日期','結束日期不能早於開始日期。','填寫結束日期'],
+    stores:['填寫適用門店','告訴顧客這個優惠適用於哪些門店。','填寫適用門店'],
+    background:['選擇底圖','選擇或上傳底圖後再加入商品。','選擇底圖'],
+    product:['加入商品','上傳商品圖片，或匯入活動表帶入商品資料。','上傳商品圖片'],
+    'add-product':['將商品加入海報','在左側選擇已上傳的圖片，再按「加入所選商品」。','選擇商品圖片'],
+    review:['處理檢查項目','按照下方提示修正商品資料或版面設定，再預覽海報。','查看檢查項目'],
+    preview:['預覽並核對海報','檢查商品、價格、日期和條款，再按流程確認。','預覽海報']
+  };
+  const [title,hint,label]=choices[action];
+  $('#next-action-title').textContent=title;$('#next-action-hint').textContent=hint;
+  const button=$('#next-action');button.textContent=label;button.dataset.action=action;
+  $('#next-action-excel').hidden=task;
+}
 function renderSteps() {
   ({w:WIDTH,h:HEIGHT}=sizeInfo(project));
   backgroundEditing=false;backgroundMoving=false;
@@ -371,6 +394,7 @@ function renderSteps() {
   $('#step-issues').textContent=issues.length?issues.join('；'):stepDone;
   $('#previous-step').disabled=step===shown[0];$('#next-step').hidden=step===3;
   renderStudioWorkflowBar();  // 切換項目（新建、開啟存檔）後編輯列要跟著更新
+  renderNextAction();
   $('#next-step').textContent=step===2?'預覽海報':'下一步：加商品';
   const summary=$('#pdf-import-summary');summary.hidden=!project.pdfImport;
   if(project.pdfImport){const pending=project.nodes.filter(n=>!n.imageOnly&&n.pdfReview===false).length;$('#pdf-import-status').textContent=`已提取 ${project.pdfImport.imageCount} 張商品圖、重建 ${project.pdfImport.productCount} 組商品；${pending} 組待核對。`+(project.pdfImport.warnings||[]).join(' ');}
@@ -399,6 +423,33 @@ $('#step-nav').addEventListener('click',e=>{const b=e.target.closest('[data-step
 $('#previous-step').addEventListener('click',()=>goStep(Math.max(1,project.step-1)));
 $('#next-step').addEventListener('click',()=>goStep(Math.min(3,project.step+1)));
 $('#edit-poster').addEventListener('click',()=>goStep(2));
+$('#next-action').addEventListener('click',e=>{
+  if(taskLocked()||lockedByOther())return toast('海報已鎖定，請先查看任務狀態。');
+  const action=e.currentTarget.dataset.action;
+  if(action==='sheet')return $('#studio-sheet-reimport').click();
+  if(action==='task-details')return $('#back-to-tasks').click();
+  if(action==='preview')return goStep(3);
+  if(action==='product')return $('#product-upload').click();
+  if(action==='add-product'){
+    tab('products');const select=$('#product-select');select.scrollIntoView({behavior:'smooth',block:'center'});select.focus({preventScroll:true});return;
+  }
+  if(action==='review'){
+    const errors=stepIssues(project,2),node=project.nodes.find(n=>n.type==='product'&&(
+      (!n.name.trim()&&errors.includes('有商品尚未填寫名稱'))||
+      errors.some(error=>error.startsWith(`${n.name.trim()||'未命名商品'}：`))
+    ));
+    const button=node&&[...document.querySelectorAll('#step-products [data-review-node]')].find(el=>el.dataset.reviewNode===node.id);
+    if(button){button.click();$('.inspector').scrollIntoView({behavior:'smooth',block:'start'});}
+    else $('#step-issues').scrollIntoView({behavior:'smooth',block:'center'});
+    return;
+  }
+  const setup=$('#task-setup');setup.open=true;
+  if(action==='background')$('#design-options').open=true;
+  const field=$(`#${action==='background'?'background-select':action}`);
+  field.scrollIntoView({behavior:'smooth',block:'center'});field.focus({preventScroll:true});
+});
+$('#next-action-excel').addEventListener('click',()=>$('#campaign-upload').click());
+$('#next-action-auto').addEventListener('click',()=>$('#open-poster-auto').click());
 
 function deleteNodes(ids) {
   const wanted=new Set(ids);if(!project.nodes.some(n=>wanted.has(n.id)))return;
@@ -1139,7 +1190,7 @@ $('#product-upload').addEventListener('change',async e=>{
     catch(error){toast(`${file.name}：${error.message}`);}
   }
   if(project!==owner){toast(`處理期間已切換項目：${added?`已加入原項目 ${added} 張；`:''}${stopped} 張未加入，請在目前項目重新上傳`);return;}
-  renderLibrary();if(added)toast(`已加入 ${added} 張素材，點擊「加入畫布」開始排版`);
+  renderLibrary();if(added){renderNextAction();toast(`已加入 ${added} 張素材，點擊「加入畫布」開始排版`);}
 });
 // 組內圖片換了（例如抠圖）後重排：使用者或 Excel 指定的擺法照舊；自動擺法按新的形狀重新判斷；舊式手動排位不改。
 async function refitGroup(node){

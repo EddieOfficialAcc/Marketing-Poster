@@ -86,6 +86,7 @@ try{
  workflow=await installWorkflow({user,openEditor});
  $('#back-to-tasks').addEventListener('click',backToTasks);
  $('#wf-free-edit').hidden=!canEdit;
+ $('#start-editor').hidden=!canEdit;
  $('#wf-free-edit').addEventListener('click',openFreeEditor);
  window.addEventListener('poster-workflow-changed',()=>workflow.load());
  document.body.hidden=false;

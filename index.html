@@ -14,19 +14,27 @@
     <section id="tasks-view" class="wf-view">
       <div class="wf-heading">
         <div>
-          <h1>海報製作流程</h1>
-          <p class="wf-roles" id="role-hint"></p>
+          <h1>海報工作台</h1>
+          <p class="wf-intro">建立海報任務，或從下方列表繼續處理。</p>
+          <details class="wf-role-details"><summary>查看我的權限與流程</summary><p class="wf-roles" id="role-hint"></p></details>
         </div>
-        <div class="wf-actions">
+        <details class="wf-more-actions"><summary>更多工具</summary><div class="wf-actions">
           <button id="wf-calendar" class="button" type="button" hidden title="上傳恆常推廣週期日曆，建立海報活動及採購交表提醒">匯入推廣日曆</button>
           <button id="wf-materials" class="button" type="button" hidden title="上傳新底圖（舊海報或空白底），改價表可選用並按底圖自動生成海報">上傳底圖</button>
           <button id="wf-summary" class="wf-btn wf-teal" type="button"><span aria-hidden="true">▦</span> 總結</button>
           <button id="wf-access" class="button" type="button" hidden>權限對應</button>
           <a id="wf-export" class="wf-btn wf-green" href="/api/workflow/export"><span aria-hidden="true">⇩</span> 匯出報表</a>
-          <button id="wf-free-edit" class="button" type="button" hidden title="開啟上次編輯的項目；可在編輯器「＋ 新建項目」建立不屬於任務的海報">開啟編輯器</button>
-          <button id="wf-new" class="wf-btn wf-blue" type="button" hidden><span aria-hidden="true">＋</span> 上傳改價表</button>
-        </div>
+        </div></details>
       </div>
+      <section class="start-panel" aria-labelledby="start-title">
+        <div class="start-heading"><div><span class="start-kicker">開始使用</span><h2 id="start-title">今天要做甚麼？</h2></div><p>選擇一個入口，或在下方查看已有任務。</p></div>
+        <div class="start-options">
+          <div class="start-option" id="start-upload" hidden><strong>上傳 Excel 建立任務</strong><p>有改價表或活動表？上傳後交市場部製作及審核。</p><button id="wf-new" class="primary" type="button" hidden>上傳 Excel</button></div>
+          <div class="start-option" id="start-editor" hidden><strong>自行製作海報</strong><p>開啟上次編輯的項目，也可在編輯器建立新海報。</p><button id="wf-free-edit" type="button" hidden>開啟編輯器</button></div>
+          <div class="start-option"><strong>繼續已有任務</strong><p>在下方選擇任務，按「開始製作」、「核對海報」或「查看進度」。</p><button id="start-tasks" type="button">查看任務列表</button></div>
+        </div>
+      </section>
+      <h2 class="task-list-title" id="task-list-title" tabindex="-1">海報任務</h2>
       <div class="wf-toolbar">
         <label class="wf-mine"><input type="checkbox" data-filter-mine> 只看待我處理 <b id="wf-mine-count"></b></label>
         <div class="wf-purge" id="wf-purge" hidden><label class="inline-check"><input type="checkbox" data-purge-all> 全選</label><button type="button" class="wf-danger-btn" data-purge disabled>刪除所選任務</button></div>
@@ -89,6 +97,10 @@
     <div class="notice editor-only">活動資料與圖片自動儲存。採購任務提交審核後由採購批核，最終批核後才可下載印刷；請核對商品、價格、日期、門店及條款，門店 POS 價格尚未自動同步。</div>
     <section class="card step-guide editor-only" aria-label="海報製作步驟">
       <nav id="step-nav" aria-label="步驟導航"></nav>
+      <div id="next-action-guide" class="next-action-guide" hidden>
+        <div><span class="start-kicker">接下來</span><h2 id="next-action-title"></h2><p id="next-action-hint"></p></div>
+        <div class="next-action-buttons"><button id="next-action" class="primary" type="button"></button><button id="next-action-excel" type="button" hidden>從 Excel 匯入</button><button id="next-action-auto" type="button">用舊海報自動製作</button></div>
+      </div>
       <div class="step-detail"><div><h2 id="step-title"></h2><p id="step-hint"></p><div id="step-issues" role="status"></div></div><div class="step-buttons"><button id="previous-step">上一步</button><button id="next-step" class="primary">下一步</button></div></div>
       
 
@@ -99,9 +111,11 @@
       <div class="notice"><strong id="current-project-label"></strong><span>　選模板只更換目前項目的底圖。</span><button id="new-project-setup">＋ 建立新的海報</button></div>
       <section class="activity card"><label>活動名稱<input id="campaign-name" maxlength="60" placeholder="例如：十月會員優惠"></label><label>開始日期<input id="start-date" type="date"></label><label>結束日期<input id="end-date" type="date"></label><label>適用門店<input id="stores" maxlength="80" placeholder="例如：指定門店（待確認）"></label><div class="version"><span id="workflow-status" class="status">草稿</span><small id="version">版本 1</small></div></section>
       <section class="card excel-import"><div><strong>從活動 Excel 開始</strong><p>填寫 code（商品編號）可從伺服器商品庫查詢名稱與圖片並產生海報草稿；多張圖片請選擇。</p></div><label class="button primary" for="campaign-upload">上傳 Excel / CSV</label><a class="button" href="/api/campaign-template" download="campaign-template.xlsx">下載 Excel 模板</a><input id="campaign-upload" class="file-input" type="file" accept=".xlsb,.xlsx,.csv"><details><summary>查看表格欄位</summary><p>首行欄位：活動名稱、code（POS 商品編號，例如 BD-101643；也可用「商品編號」作欄名）、商品名稱（填 code 時可留空）、code2（選填第二件商品編號，兩張圖片放在同一組）、規格（選填）、優惠總價、優惠件數、開始日期、結束日期、適用門店。日期格式 YYYY-MM-DD；總價不填平均單價。選填：原價、原價上限、原價刪除線（是／否）、平均價取整（整元／一位小數／兩位小數）、促銷角標（新／熱賣／精選）、擺法（同一格多張圖片：自動／並排／斜向錯疊／上下錯開／瓶配禮盒／階梯／金字塔／層疊，留空按商品形狀及名稱自動）。</p><p>一行一件商品，目前一張海報最多 12 件；同一檔案需為同一活動、日期及門店。多工作表時請將目標工作表命名為「活動商品」。公式請先貼上數值。會員／積分等額外條件尚需另外核對。</p></details><div id="import-progress" role="status"></div></section>
+      <details id="design-options" class="design-options"><summary>更換底圖與調整尺寸（選填）</summary>
       <div id="tab-templates" class="template-picker card"><label>從底圖索引選擇<select id="background-select" aria-label="底圖下拉選擇"></select></label><p class="hint">切換底圖會保留已加入的商品，可繼續調整位置。</p><button class="template-card" data-template="retail"><img src="assets/retail/header.png" alt="至優價品牌標題"><strong>恒常海報 · 設計師版式</strong><small>至優價／會員／急凍／美酒／A2 · 條款及正式 Logo</small></button><button class="template-card" data-template="clean"><span class="clean-preview">友好 Buy<span>感謝祭</span><i>商品自由編排</i></span><strong>清爽促銷版</strong><small>無歷史促銷條款 · 建議優先使用</small></button><button class="template-card" data-template="membership"><img src="output/evaluation/membership-background-v1.png" alt="綠色會員海報底圖"><strong>會員八格版 · 樣例</strong><small>含歷史條款，使用前請核對條款</small></button><button class="template-card" data-template="promotion"><img src="output/evaluation/promotion-background-v1.png" alt="紅色促銷海報底圖"><strong>感謝祭自由版 · 樣例</strong><small>含歷史條款，使用前請核對條款</small></button><div class="background-upload-entry"><div><strong>上傳底圖或舊海報</strong><p class="hint">PDF 最多 30 MB，可選頁；PNG / JPG / WebP 最多 12 MB。上傳即建立新活動並保存目前項目，不帶入舊畫布商品。先填寫活動名稱、日期及門店，再在下方添加、提取或替換商品，無須再次新建。</p><p id="pdf-upload-status" role="status"></p></div><label class="button primary" for="background-upload">＋ 上傳底圖並新建（圖片／PDF）</label><input id="background-upload" class="file-input" type="file" accept="application/pdf,.pdf,image/png,image/jpeg,image/webp"></div><div class="background-upload-entry"><div><strong>全自動換商品</strong><p class="hint">上傳舊海報 PDF 和活動表，按左上到右下的順序把舊商品換成活動表商品，沿用舊海報的文字位置與字型；名稱、規格、價格只取自活動表。產生後建立新項目，可再用 AI 校對。</p></div><button id="open-poster-auto" class="primary">全自動換商品（舊海報＋活動表）</button></div></div>
       <section class="card size-settings"><h2>海報尺寸</h2><label>常用尺寸<select id="page-preset"><option value="legacy">原版 1800 × 2560</option><option value="a4">A4</option><option value="a3">A3</option><option value="a2">A2 438 × 617 mm</option><option value="shop">門店 435 × 620 mm</option><option value="square">方形 1080 × 1080</option><option value="story">手機 1080 × 1920</option><option value="wide">橫版 1920 × 1080</option><option value="custom">自訂</option></select></label><div class="property-grid"><label>寬<input id="page-width" type="number" value="1800" min="1"></label><label>高<input id="page-height" type="number" value="2560" min="1"></label><label>單位<select id="page-unit"><option value="px">像素 px</option><option value="mm">毫米 mm</option></select></label><label>輸出解析度 DPI<input id="page-dpi" type="number" value="150" min="72" max="600"></label></div><button id="apply-size" class="primary">套用尺寸</button><p class="hint">切換尺寸只調整畫布與底圖；商品、文字保持原位置及大小，需要時可點自動排列。PNG 使用 RGB，不包含印刷出血。</p></section>
       <section id="retail-settings" class="card" hidden><h2>恒常海報版式</h2><label>版式<select id="retail-theme"></select></label><label class="inline-check"><input id="standard-spec" type="checkbox" checked>按設計師標準規格（A3 10 件／A2 18 件：字高固定，過長只壓窄）</label><p id="standard-spec-hint" class="hint"></p><div class="property-grid"><label>每行商品數<input id="retail-rows" value="3,3,4" placeholder="3,3,4"></label><label>各行高度比例<input id="retail-heights" value="1,1,0.85" placeholder="1,1,0.85"></label></div><label>底部條款（TNC）<textarea id="retail-terms" maxlength="1200" rows="4" placeholder="留空即按版式自動產生條款（推廣期按結束日期）"></textarea></label><label>地區（條款及 Logo）<select id="poster-region"></select></label><p class="hint">未選擇時按適用門店判斷：含「澳」為澳門，含 FoodVille 為 FoodVille。澳門海報有酒類商品時，會自動加上第 6/2023 號法律警告。</p><div class="property-buttons"><label class="button" for="retail-header-upload">上傳頂部設計（整條橫幅）</label><input id="retail-header-upload" class="file-input" type="file" accept="image/png,image/jpeg,image/webp"><button id="retail-header-reset" type="button">還原版式橫幅</button></div><button id="load-retail-demo">載入樣稿商品示例</button><p class="hint">示例價格取自提供的 PDF，僅供排版測試；載入將替換畫布商品，請重新填寫本次活動資料。</p><button id="apply-retail-layout">套用分行布局</button><p class="hint">正式 Logo、品牌賣點及海報編號自動加上。日期、門店與條款採用本次資料。套用布局會重新排列未鎖定的商品；商品不足時各行平均分配；可撤銷。</p></section>
+      </details>
     </div></details>
     <section class="studio" hidden>
       <aside class="card library"><div class="panel-heading"><h2>素材與模板</h2><span class="count" id="product-count">0</span></div>
@@ -156,7 +170,7 @@
   <dialog id="wf-batch-dialog" class="wf-dialog pb-dialog"><div class="panel-heading"><h2>分配商品及海報</h2><button type="button" data-close aria-label="關閉">×</button></div><div id="wf-batch-body"></div><p class="wf-error" role="alert"></p></dialog>
   <dialog id="wf-new-dialog" class="wf-dialog">
     <form method="dialog" id="wf-new-form">
-      <div class="panel-heading"><h2>上傳改價表</h2><button type="button" data-close aria-label="關閉">×</button></div>
+      <div class="panel-heading"><h2>上傳改價表或活動表</h2><button type="button" data-close aria-label="關閉">×</button></div>
       <p class="hint">上傳採購部的改價表（.xlsb，例如「Cycle 21 … to Public (mkt)」）即可：系統按「推廣類別」每類建立一張海報任務，同一序號的多款商品放同一格，Hero 排最前，「不出海報」及只改價的商品不會上海報。也可上傳舊式活動表（Excel／CSV）。先按「檢查 Excel」：有錯誤或漏填會列出，可直接修改，沒有錯誤後才可提交。活動名稱、日期及門店會從活動表讀取；提交後由市場部製作，完成後交你審核；可回覆修改意見多輪修改，最後由指定人員最終批核。到審批截止日期結束時海報會自動鎖定。<a href="/api/campaign-template">下載活動表範本</a></p>
       <div class="property-grid wf-activity-pick"><label>海報活動（推廣日曆）<select name="activity"><option value="">不屬於任何海報活動</option></select></label>
       <label>底圖／版式<select name="material"><option value="">自動（10 件或以下用 A3，11–18 件用 A2）</option></select></label></div>

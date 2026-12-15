@@ -803,6 +803,7 @@ function wire(){
  document.querySelectorAll('dialog [data-close]').forEach(b=>b.onclick=()=>b.closest('dialog').close());
  $('#wf-summary').onclick=()=>summary().catch(error=>toast(error.message));
  $('#wf-new').onclick=()=>openNewDialog();
+ $('#start-tasks').onclick=()=>{$('#task-list-title').scrollIntoView({behavior:'smooth',block:'start'});$('#task-list-title').focus({preventScroll:true});};
  $('#wf-due').addEventListener('click',async e=>{
   const tabButton=e.target.closest('[data-due-tab]');if(tabButton){dueTab=tabButton.dataset.dueTab;drawDue();return;}
   const open=e.target.closest('[data-open]');if(open){e.preventDefault();openDetail(open.dataset.open);return;}
@@ -872,6 +873,7 @@ function wire(){
 export async function installWorkflow(options){
  user=options.user;openEditor=options.openEditor||openEditor;
  $('#wf-new').hidden=!can('submit');
+ $('#start-upload').hidden=!can('submit');
  $('#role-hint').textContent=can('admin')?'管理員：可處理所有申請，並在「權限對應」把內聯網權限代碼配到採購、市場部、倉務或只讀。':can('edit')?'市場部：點任務進入編輯，採購提交的 Excel 會自動帶入；第一輪生成預覽後按「完成海報，交採購確認」，採購確認後再按「確認（市場部確認）」（本輪沒有修改則不用），之後進入第二輪（第一輪沒有修改亦須走第二輪）。第二輪完成後交市場部主管最終確認，批核後可下載印刷檔。':can('submit')?'採購：按「上傳商品 Excel」建立海報任務；市場部完成海報後，買手核對（可修改、刪除或更換商品，全部記入修改記錄）並按「買手確認」，再由採購組長、採購主管依次確認（「待我處理」標示輪到你的任務）。':can('print')?'倉務：「已完成」分頁裡已批核的海報可按「下載 PDF」或「下載 PNG」。':'只可查看海報及進度。';
  $('#wf-access').hidden=!can('admin');
  // 採購只負責建任務／上傳 Excel，隱藏總結等市場部工具。

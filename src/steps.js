@@ -1,4 +1,5 @@
 import { validate } from './model.js';
+import { isUploadAsset } from './library-delete.js';
 
 export const steps = [
   { title: '活動資料', hint: '上傳底圖後先填寫活動名稱、日期及門店，再進入加商品。' },
@@ -25,4 +26,18 @@ export function firstIncomplete(project, target) {
     if(issues.length)return {step,issues};
   }
   return null;
+}
+
+export function nextAction(project, {task=false, needsSheet=false}={}) {
+  if(needsSheet)return 'sheet';
+  const c=project.campaign;
+  if(task&&(!c.name.trim()||!c.start||!c.end||c.start>c.end||!c.stores.trim()))return 'task-details';
+  if(!c.name.trim())return 'campaign-name';
+  if(!c.start)return 'start-date';
+  if(!c.end||c.start>c.end)return 'end-date';
+  if(!c.stores.trim())return 'stores';
+  if(project.template==='custom'&&!project.background)return 'background';
+  const issues=stepIssues(project,2);
+  if(issues.includes('請至少加入一件商品'))return project.products.some(p=>isUploadAsset(p,project.products))?'add-product':'product';
+  return issues.length?'review':'preview';
 }

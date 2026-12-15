@@ -268,6 +268,38 @@ body.review-mode .studio{grid-template-columns:minmax(400px,1fr) 340px}
 .review-category{margin:2px 0 4px;font-size:12px;color:#296b47}.review-pending-list .review-mine{font-weight:600}.review-pending-list small{color:#7c887f;margin-left:4px}
 .shadow-control{display:flex;align-items:center;gap:4px;margin:6px 0;font-size:12px}.shadow-control span{margin-right:4px}
 .shadow-control button{padding:3px 8px;font-size:12px}.shadow-control button.active{background:#296b47;color:#fff;border-color:#296b47}.shadow-control input{flex:1;min-width:60px}
+
+/* Starting points and contextual guidance */
+.wf-intro{margin-top:7px;color:#526459;font-size:14px;line-height:1.6}
+.wf-role-details{margin-top:8px;font-size:13px}.wf-role-details summary{display:inline-block}
+.wf-role-details .wf-roles{max-width:760px;margin-top:8px;line-height:1.7}
+.wf-more-actions{position:relative;align-self:flex-start}.wf-more-actions>summary{list-style:none;padding:10px 14px;border:1px solid #cbd9ce;border-radius:8px;background:#fff;color:#284b36}
+.wf-more-actions>summary::-webkit-details-marker{display:none}.wf-more-actions>summary::after{content:' ▾'}
+.wf-more-actions[open]>.wf-actions{position:absolute;right:0;top:100%;z-index:10;min-width:200px;display:grid;gap:6px;padding:10px;background:#fff;border:1px solid var(--border);border-radius:8px;box-shadow:0 10px 25px #1f3b2b26}
+.wf-more-actions .wf-actions>*{width:100%;justify-content:flex-start}
+.start-panel{margin:0 0 24px;padding:22px;border:1px solid #cfe0d3;border-radius:12px;background:#f2f8f2}
+.start-heading{display:flex;justify-content:space-between;align-items:end;gap:12px;margin-bottom:16px}
+.start-kicker{display:block;color:#286c46;font-size:12px;font-weight:700;letter-spacing:.04em}
+.start-heading h2{margin-top:4px;font-size:20px}.start-heading p{color:#53685a;font-size:14px}
+.start-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.start-option{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:16px;background:#fff;border:1px solid #dce8dd;border-radius:9px}
+.start-option strong{font-size:15px;color:#203e2a}.start-option p{flex:1;color:#526459;font-size:13px;line-height:1.6}
+.start-option button{min-height:40px;font-weight:700}
+.task-list-title{margin:0 0 4px;font-size:18px;color:#243c2c}
+.next-action-guide{display:flex;justify-content:space-between;align-items:center;gap:18px;margin-top:14px;padding:16px 18px;background:#edf7ef;border:1px solid #bed9c4;border-radius:9px}
+.next-action-guide h2{margin-top:3px;font-size:18px;color:#1c4f30}
+.next-action-guide p{margin-top:6px;color:#465e4d;font-size:13px;line-height:1.6}
+.next-action-buttons{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.next-action-buttons button{min-height:40px;font-weight:700}
+.design-options{padding:12px 14px;border:1px solid #dce7dc;border-radius:8px;background:#f8fbf8}
+.design-options>summary{font-size:14px;color:#28583b}.design-options>.size-settings,.design-options>#retail-settings{margin-top:14px}
+#step-hint,#step-issues{font-size:13px;line-height:1.6}
+#step-issues{color:#775b25}
+@media(max-width:800px){
+ .start-heading,.next-action-guide{align-items:flex-start;flex-direction:column}
+ .start-options{grid-template-columns:1fr}
+ .start-option{gap:6px}.start-option p{margin:0}
+ .wf-more-actions[open]>.wf-actions{right:auto;left:0}
+}
 /* 待分配改價表及分配頁 */
 .wf-batches{margin:10px 0 14px;padding:10px 14px;border:1px solid #f1d9a8;border-radius:10px;background:#fffaf0}.wf-batches h2{font-size:15px;margin:0 0 6px}
 .pb-list{list-style:none;margin:0;padding:0}.pb-list li{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:6px 0;border-top:1px solid #f3e6c8}.pb-list li:first-child{border-top:0}.pb-list small{color:#7c887f;flex-basis:100%}
